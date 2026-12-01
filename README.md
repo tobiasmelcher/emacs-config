@@ -15,7 +15,7 @@ A self-contained, Eclipse-style GNU Emacs configuration designed to work identic
   - Single-file Git history and per-commit diffs
 - **Automatic package installation** — missing MELPA packages (`vdiff`, `vterm`, and their dependencies) are installed automatically on first startup (with graceful offline fallback).
 - **AI Agent prompt sender (`Alt+a`)** — asks for a prompt, attaches your selected region (or current line + file/line range), and sends it directly to a live `vterm` TUI (queued via bracketed paste) or continues an `agy` / `codex` session asynchronously.
-- **Embedded terminal (`vterm` / `libvterm`)** — full C-backed terminal emulator for smooth TUI apps like `agy`, with `Ctrl+e` buffer switching, `F5`/`F6` tab switching, and `F2` explorer toggle working directly inside `vterm`.
+- **Embedded terminal (`vterm` / `libvterm`)** — full C-backed terminal emulator for smooth TUI apps like `agy`, with bare `ESC` forwarded straight to the terminal (even in `emacs -nw`), plus `Ctrl+e` buffer switching, `Ctrl+w` buffer closing, `F5`/`F6` tab switching, and `F2` explorer toggle working directly inside `vterm`.
 - **Performance tuned** — adaptive GC (`128 MB` during startup & minibuffer filtering, `32 MB` steady state), `1 MB` subprocess I/O buffer (`read-process-output-max`), Git-only VC probing, and `global-so-long-mode`.
 - **macOS GUI ready**:
   - Left `Option` acts as `Meta` (`Alt`); Right `Option` stays macOS default so international keyboard layouts can still type `@ [ ] { } \ | ~`.

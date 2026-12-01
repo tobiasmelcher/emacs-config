@@ -82,7 +82,10 @@
 ;;;   Alt+m             Choose "Terminal: Open terminal (vterm)"
 ;;;
 ;;;   Using Emacs shortcuts inside vterm (libvterm):
+;;;     ESC             Sent straight to the terminal program (e.g., close agy popups),
+;;;                     even in terminal Emacs (`-nw'), without opening a prefix menu.
 ;;;     Ctrl+e          Switch open buffers & recent files directly from vterm.
+;;;     Ctrl+w          Close the current vterm buffer.
 ;;;     F5 / F6         Switch tabs directly from vterm.
 ;;;     F2              Toggle file explorer directly from vterm.
 ;;;     Ctrl+c Ctrl+t   Toggle copy mode (freeze output to scroll/search/copy;
@@ -664,11 +667,50 @@ files), and passive `*...*' system buffers last."
 
 (add-hook 'vterm-mode-hook #'my/setup-vterm-buffer)
 
-;; Allow direct buffer, tab, and explorer navigation from inside vterm:
+;; Terminal Emacs (`-nw') bare-ESC fix for `vterm':
+;; In terminal Emacs, pressing ESC sends raw byte 0x1b (`\e'), which normally
+;; triggers the Meta prefix map (and pops up `which-key') instead of sending
+;; ESC to TUI apps like `agy'. Move `input-decode-map's `\e' map (arrows,
+;; F-keys, mouse, bracketed paste) into `local-function-key-map' and decode a
+;; lone ESC (no follow-up byte within 30ms) as `<escape>' inside `vterm-mode'.
+(defun my/vterm-tty-esc-decode (_prompt)
+  "Decode a lone ESC keypress in terminal Emacs as `<escape>' inside `vterm-mode'."
+  (if (and (derived-mode-p 'vterm-mode)
+           (not (bound-and-true-p vterm-copy-mode)))
+      (let ((ev (read-event nil nil 0.03)))
+        (if ev
+            (progn
+              (push ev unread-command-events)
+              "\e")
+          [escape]))
+    "\e"))
+
+(defun my/install-vterm-tty-esc-decoder (&optional frame)
+  "Install bare-ESC decoding for `vterm' on terminal frames without breaking escape sequences."
+  (with-selected-frame (or frame (selected-frame))
+    (unless (display-graphic-p)
+      (let ((orig-esc (lookup-key input-decode-map "\e")))
+        (when (keymapp orig-esc)
+          (let ((existing (lookup-key local-function-key-map "\e")))
+            (define-key local-function-key-map "\e"
+              (if (keymapp existing)
+                  (make-composed-keymap (list orig-esc existing))
+                orig-esc)))
+          (define-key input-decode-map "\e" #'my/vterm-tty-esc-decode))))))
+
+(add-hook 'tty-setup-hook #'my/install-vterm-tty-esc-decoder 90)
+(add-hook 'emacs-startup-hook #'my/install-vterm-tty-esc-decoder 90)
+(add-hook 'after-make-frame-functions #'my/install-vterm-tty-esc-decoder 90)
+
+;; Allow direct buffer, tab, close, and explorer shortcuts from inside vterm:
 (with-eval-after-load 'vterm
   (add-to-list 'vterm-keymap-exceptions "C-e")
+  (add-to-list 'vterm-keymap-exceptions "C-w")
+  (keymap-set vterm-mode-map "<escape>" #'vterm-send-escape)
   (keymap-set vterm-mode-map "C-e" #'my/switch-buffer-or-recent)
   (keymap-set vterm-copy-mode-map "C-e" #'my/switch-buffer-or-recent)
+  (keymap-set vterm-mode-map "C-w" #'kill-current-buffer)
+  (keymap-set vterm-copy-mode-map "C-w" #'kill-current-buffer)
   (keymap-set vterm-mode-map "<f2>" #'my/toggle-file-explorer)
   (keymap-set vterm-mode-map "<f5>" #'tab-line-switch-to-prev-tab)
   (keymap-set vterm-mode-map "<f6>" #'tab-line-switch-to-next-tab))
