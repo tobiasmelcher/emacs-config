@@ -13,9 +13,9 @@ A self-contained, Eclipse-style GNU Emacs configuration designed to work identic
   - Repository status (`HEAD` vs. working tree)
   - Branch commit log -> commit details & changed files -> 2-way diff
   - Single-file Git history and per-commit diffs
-- **Automatic package installation** — missing MELPA packages (`vdiff` and its dependencies) are installed automatically on first startup (with graceful offline fallback).
-- **AI Agent prompt sender (`Alt+a`)** — asks for a prompt, attaches your selected region (or current line + file/line range), and sends it directly to a live `vterm`/`ansi-term` TUI (queued via bracketed paste) or continues an `agy` / `codex` session asynchronously.
-- **Embedded terminal support (`vterm` / `ansi-term`)** — automatically uses `vterm` (`libvterm`) if installed, otherwise falls back to built-in `ansi-term` with your system `$SHELL`.
+- **Automatic package installation** — missing MELPA packages (`vdiff`, `vterm`, and their dependencies) are installed automatically on first startup (with graceful offline fallback).
+- **AI Agent prompt sender (`Alt+a`)** — asks for a prompt, attaches your selected region (or current line + file/line range), and sends it directly to a live `vterm` TUI (queued via bracketed paste) or continues an `agy` / `codex` session asynchronously.
+- **Embedded terminal (`vterm` / `libvterm`)** — full C-backed terminal emulator for smooth TUI apps like `agy`, with `Ctrl+e` buffer switching, `F5`/`F6` tab switching, and `F2` explorer toggle working directly inside `vterm`.
 - **Performance tuned** — adaptive GC (`128 MB` during startup & minibuffer filtering, `32 MB` steady state), `1 MB` subprocess I/O buffer (`read-process-output-max`), Git-only VC probing, and `global-so-long-mode`.
 - **macOS GUI ready**:
   - Left `Option` acts as `Meta` (`Alt`); Right `Option` stays macOS default so international keyboard layouts can still type `@ [ ] { } \ | ~`.
@@ -27,10 +27,10 @@ A self-contained, Eclipse-style GNU Emacs configuration designed to work identic
 
 ## Requirements
 
-- **GNU Emacs 30+** recommended (Emacs 29+ minimum; uses `keymap-global-set`, `defvar-keymap`, and built-in `which-key-mode` in Emacs 30)
+- **GNU Emacs 30+** recommended (Emacs 29+ minimum, built with dynamic module support for `vterm`)
 - **Git** (for Git history / status / `vdiff` workflows)
 - Standard POSIX `find` (used by `Alt+o` outside Git repositories)
-- *(Optional)* `vterm` (`libvterm`) if you prefer it over built-in `ansi-term`
+- **`vterm` (`libvterm`)** — prebuilt via `elpa-vterm` on Debian/ChromeOS, or built automatically from MELPA with `cmake` + `libvterm` on macOS
 
 ---
 
@@ -50,7 +50,7 @@ brew install --cask emacs
 
 **Linux / ChromeOS (Debian/Ubuntu):**
 ```bash
-sudo apt update && sudo apt install emacs git
+sudo apt update && sudo apt install emacs elpa-vterm git
 ```
 
 ### 2. Clone This Repository
@@ -79,13 +79,13 @@ EOF
 
 Start Emacs (`emacs -nw` in terminal or open `Emacs.app` on macOS).
 
-On the first run, `my/ensure-packages` automatically refreshes ELPA/MELPA and installs `vdiff` (and its dependencies `hydra` and `lv`). If you start Emacs offline, it skips installation cleanly and you can run `M-x my/ensure-packages` (or select it from `Alt+m`) once online.
+On the first run, `my/ensure-packages` automatically refreshes ELPA/MELPA and installs missing packages (`vdiff`, `vterm`, and their dependencies). If you start Emacs offline, it skips installation cleanly and you can run `M-x my/ensure-packages` (or select it from `Alt+m`) once online.
 
-*(Optional)* If you want `vterm` on macOS:
+On **macOS**, install the build prerequisites for `vterm` so Emacs can compile `vterm-module` automatically on first launch:
 ```bash
 brew install cmake libvterm
 ```
-Then inside Emacs run `M-x package-install RET vterm RET`. Once installed, `Alt+m` -> `Terminal: Open terminal (vterm / ansi-term)` will automatically prefer `vterm`.
+On **Linux / ChromeOS (Debian/Ubuntu)**, installing `elpa-vterm` via `apt` provides the precompiled module with no compilation needed.
 
 ---
 

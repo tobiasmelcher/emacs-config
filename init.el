@@ -75,22 +75,19 @@
 ;;;     F8 (or C-c h)   Reopen vdiff menu (if dismissed)
 ;;;     C-c q           Quit vdiff directly (without menu)
 ;;;
-;;; --- Terminal & AI Agents (agy / codex) -------------------------------------
+;;; --- Terminal & AI Agents (vterm / agy / codex) -----------------------------
 ;;;   Alt+a             Send prompt + selected region (or current line) to a
-;;;                     running agent (live vterm/ansi-term TUI, `agy', or `codex')
+;;;                     running agent (live vterm TUI, `agy', or `codex')
 ;;;                     (C-u Alt+a = always show target picker)
-;;;   Alt+m             Choose "Terminal: Open terminal (vterm / ansi-term)"
-;;;                     (uses `vterm' automatically if installed, else `ansi-term')
+;;;   Alt+m             Choose "Terminal: Open terminal (vterm)"
 ;;;
-;;;   IMPORTANT - Using Emacs shortcuts inside ansi-term:
-;;;     In ansi-term char mode, most keys (like Ctrl+e) go straight to the shell.
-;;;
-;;;     Ctrl+c Ctrl+j   Enable Emacs mode (line mode): all Emacs shortcuts work
-;;;                     again (Ctrl+e, Ctrl+f, scrolling, copying).
-;;;     Ctrl+c Ctrl+k   Return to terminal mode (char mode).
+;;;   Using Emacs shortcuts inside vterm (libvterm):
+;;;     Ctrl+e          Switch open buffers & recent files directly from vterm.
+;;;     F5 / F6         Switch tabs directly from vterm.
+;;;     F2              Toggle file explorer directly from vterm.
+;;;     Ctrl+c Ctrl+t   Toggle copy mode (freeze output to scroll/search/copy;
+;;;                     press Enter or Ctrl+c Ctrl+t again to return).
 ;;;     Ctrl+c Ctrl+c   Send a literal Ctrl+C to the running program.
-;;;     F5 / F6         Switch tabs directly (works without changing mode).
-;;;     F2              Toggle file explorer directly (works without changing mode).
 ;;;
 ;;; --- Essential Emacs Basics -------------------------------------------------
 ;;;   Alt+x (M-x)       Run any Emacs command by name
@@ -444,19 +441,22 @@ with depth and count limits. Pass prefix arg C-u Alt+o to pick the root dir."
       (and (file-executable-p "/bin/zsh") "/bin/zsh")
       "/bin/bash"))
 
-(defun my/open-ansi-term ()
-  "Start `ansi-term' using the system default shell."
-  (interactive)
-  (ansi-term (my/default-shell)))
-
 (defun my/open-terminal ()
-  "Start `vterm' if installed, otherwise fall back to `ansi-term'."
+  "Start `vterm' (`emacs-libvterm') using the system default shell."
   (interactive)
-  (if (or (fboundp 'vterm) (locate-library "vterm"))
+  (unless (or (fboundp 'vterm) (locate-library "vterm"))
+    (my/ensure-packages))
+  (unless (or (fboundp 'vterm) (locate-library "vterm"))
+    (user-error
+     "Package `vterm' is not installed (Linux/ChromeOS: `sudo apt install elpa-vterm'; macOS: `brew install cmake libvterm' then M-x my/ensure-packages)"))
+  (condition-case err
       (progn
         (require 'vterm)
         (call-interactively #'vterm))
-    (my/open-ansi-term)))
+    (error
+     (user-error
+      "Failed to start `vterm': %s (Linux/ChromeOS: `sudo apt install elpa-vterm'; macOS: `brew install cmake libvterm')"
+      (error-message-string err)))))
 
 (defun my/search-lines-in-buffer ()
   "Live-filter all non-empty lines in the current buffer and jump to selection."
@@ -502,7 +502,7 @@ with depth and count limits. Pass prefix arg C-u Alt+o to pick the root dir."
   "Record the current cursor location after an edit (across buffers)."
   (when (and (not (minibufferp))
              (eq (current-buffer) (window-buffer (selected-window)))
-             (not (derived-mode-p 'term-mode 'vterm-mode 'comint-mode 'dired-mode 'special-mode))
+             (not (derived-mode-p 'vterm-mode 'comint-mode 'dired-mode 'special-mode))
              (or buffer-file-name
                  (not (string-match-p "^[ *]" (buffer-name)))))
     (setq my/edit-history
@@ -556,7 +556,6 @@ Repeating the command consecutively cycles through older edit locations."
         (not (string-prefix-p "*" name))
         (with-current-buffer buf
           (derived-mode-p 'dired-mode
-                          'term-mode
                           'vterm-mode
                           'my/agent-output-mode
                           'my/git-commit-view-mode
@@ -644,30 +643,32 @@ files), and passive `*...*' system buffers last."
         (select-window new-win)))))
 
 ;;; ----------------------------------------------------------------------------
-;;; 6. Embedded Terminal Optimizations (ansi-term & vterm)
+;;; 6. Embedded Terminal Optimizations (vterm / libvterm)
 ;;; ----------------------------------------------------------------------------
 
-;; Disable line numbers, line highlight, and scroll margin inside terminal
-;; buffers so full-screen TUI applications render cleanly without jumping.
-(setq term-buffer-maximum-size 10000)
+;; Compile the C dynamic module automatically on platforms without a prebuilt
+;; system package (e.g., macOS via MELPA); must be set before loading `vterm'.
+(setq vterm-always-compile-module t
+      vterm-max-scrollback 10000
+      vterm-timer-delay 0.01
+      vterm-shell (my/default-shell))
 
-(defun my/setup-embedded-terminal-buffer ()
-  "Disable editor visual overlays inside embedded terminal buffers."
+;; Disable line numbers, line highlight, and scroll margin inside vterm
+;; buffers so full-screen TUI applications (e.g., agy) render cleanly.
+(defun my/setup-vterm-buffer ()
+  "Disable editor visual overlays inside `vterm' buffers."
   (display-line-numbers-mode -1)
   (setq-local global-hl-line-mode nil)
   (setq-local scroll-margin 0)
   (setq-local truncate-lines nil))
 
-(add-hook 'term-mode-hook #'my/setup-embedded-terminal-buffer)
-(add-hook 'vterm-mode-hook #'my/setup-embedded-terminal-buffer)
+(add-hook 'vterm-mode-hook #'my/setup-vterm-buffer)
 
-;; Allow direct tab/explorer navigation from inside ansi-term & vterm:
-(with-eval-after-load 'term
-  (keymap-set term-raw-map "<f2>" #'my/toggle-file-explorer)
-  (keymap-set term-raw-map "<f5>" #'tab-line-switch-to-prev-tab)
-  (keymap-set term-raw-map "<f6>" #'tab-line-switch-to-next-tab))
-
+;; Allow direct buffer, tab, and explorer navigation from inside vterm:
 (with-eval-after-load 'vterm
+  (add-to-list 'vterm-keymap-exceptions "C-e")
+  (keymap-set vterm-mode-map "C-e" #'my/switch-buffer-or-recent)
+  (keymap-set vterm-copy-mode-map "C-e" #'my/switch-buffer-or-recent)
   (keymap-set vterm-mode-map "<f2>" #'my/toggle-file-explorer)
   (keymap-set vterm-mode-map "<f5>" #'tab-line-switch-to-prev-tab)
   (keymap-set vterm-mode-map "<f6>" #'tab-line-switch-to-next-tab))
@@ -721,14 +722,18 @@ files), and passive `*...*' system buffers last."
 (unless (bound-and-true-p package--initialized)
   (package-initialize))
 
-(defvar my/required-packages '(vdiff)
+(defvar my/required-packages '(vdiff vterm)
   "ELPA/MELPA packages installed automatically on new machines.")
 
 (defun my/ensure-packages ()
   "Automatically install any missing packages listed in `my/required-packages'.
 Degrades gracefully without aborting startup if the machine is offline."
   (interactive)
-  (let ((missing (cl-remove-if #'package-installed-p my/required-packages)))
+  (let ((missing (cl-remove-if
+                  (lambda (pkg)
+                    (or (package-installed-p pkg)
+                        (locate-library (symbol-name pkg))))
+                  my/required-packages)))
     (when missing
       (condition-case err
           (progn
@@ -1256,41 +1261,30 @@ to skip the target picker. Pass prefix arg C-u Alt+a to always choose.")
           (plist-get ctx :text)))
 
 (defun my/agent-terminal-buffers ()
-  "Return live `vterm' and `ansi-term' buffers with active processes."
+  "Return live `vterm' buffers with active processes."
   (cl-remove-if-not
    (lambda (buf)
      (and (buffer-live-p buf)
           (get-buffer-process buf)
           (with-current-buffer buf
-            (derived-mode-p 'vterm-mode 'term-mode))))
+            (derived-mode-p 'vterm-mode))))
    (buffer-list)))
 
 (defun my/agent-send-to-terminal (buf text)
-  "Inject TEXT into live terminal buffer BUF using bracketed paste and submit it."
+  "Inject TEXT into live `vterm' buffer BUF using bracketed paste and submit it."
   (unless (and (buffer-live-p buf) (get-buffer-process buf))
     (user-error "Terminal buffer %s is no longer running" (buffer-name buf)))
   (with-current-buffer buf
-    (cond
-     ((derived-mode-p 'vterm-mode)
-      (vterm-send-string text t)
-      (run-at-time 0.15 nil
-                   (lambda (target-buf)
-                     (when (and (buffer-live-p target-buf)
-                                (get-buffer-process target-buf))
-                       (with-current-buffer target-buf
-                         (vterm-send-return))))
-                   buf))
-     ((derived-mode-p 'term-mode)
-      (term-send-raw-string (concat "\e[200~" text "\e[201~"))
-      (run-at-time 0.15 nil
-                   (lambda (target-buf)
-                     (when (and (buffer-live-p target-buf)
-                                (get-buffer-process target-buf))
-                       (with-current-buffer target-buf
-                         (term-send-raw-string "\r"))))
-                   buf))
-     (t
-      (user-error "Unsupported terminal mode in %s" (buffer-name buf)))))
+    (unless (derived-mode-p 'vterm-mode)
+      (user-error "Unsupported terminal mode in %s" (buffer-name buf)))
+    (vterm-send-string text t)
+    (run-at-time 0.15 nil
+                 (lambda (target-buf)
+                   (when (and (buffer-live-p target-buf)
+                              (get-buffer-process target-buf))
+                     (with-current-buffer target-buf
+                       (vterm-send-return))))
+                 buf))
   (display-buffer buf)
   (message "Sent prompt to live terminal %s." (buffer-name buf)))
 
@@ -1423,8 +1417,8 @@ to skip the target picker. Pass prefix arg C-u Alt+a to always choose.")
 
 (defun my/agent-send-prompt (&optional choose-target)
   "Ask for a prompt, attach the selected region (or current line), and send to an agent.
-Supports injecting directly into a running Emacs terminal (`vterm' / `ansi-term')
-or continuing a session via `agy' or `codex' CLI.
+Supports injecting directly into a running `vterm' buffer or continuing a
+session via `agy' or `codex' CLI.
 Pass prefix arg C-u (CHOOSE-TARGET) to always open the target picker."
   (interactive "P")
   (let* ((ctx (my/agent-capture-context))
@@ -1489,7 +1483,7 @@ Pass prefix arg C-u (CHOOSE-TARGET) to always open the target picker."
 
 (defvar my/command-list
   '(;; AI Agents (agy / codex)
-    ("Agent: Send prompt + selection/line (agy / codex / term)"    . my/agent-send-prompt)
+    ("Agent: Send prompt + selection/line (agy / codex / vterm)"   . my/agent-send-prompt)
     ;; Git & vdiff (centralized under Alt+m so no extra global shortcuts are needed)
     ("Git (Repo): Changed files (status) -> HEAD vs. working tree" . my/vdiff-git-status)
     ("Git (Branch): All commits -> details & files -> diff"        . my/vdiff-git-branch-history)
@@ -1498,8 +1492,7 @@ Pass prefix arg C-u (CHOOSE-TARGET) to always open the target picker."
     ("vdiff: Compare two files"                                    . vdiff-files)
     ("vdiff: Compare two open buffers"                             . vdiff-buffers)
     ;; Terminal
-    ("Terminal: Open terminal (vterm / ansi-term)"                 . my/open-terminal)
-    ("Terminal: Open ansi-term"                                    . my/open-ansi-term)
+    ("Terminal: Open terminal (vterm)"                             . my/open-terminal)
     ;; Files & Explorer
     ("Files: Toggle file explorer sidebar"                         . my/toggle-file-explorer)
     ("Files: Find resource in project/directory"                   . my/eclipse-open-resource)
