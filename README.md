@@ -133,7 +133,7 @@ Example `~/.emacs.d/local.el` for macOS GUI:
 | **Files & Tabs** | `Ctrl+o` | Open file |
 | | `Alt+o` | Open Resource (recursive project/directory search; `C-u Alt+o` picks root dir) |
 | | `Ctrl+s` / `Alt+s` | Save current file / Save all modified files |
-| | `Ctrl+e` | Quick switch between open buffers |
+| | `Ctrl+e` | Quick switch between open buffers & recently opened files |
 | | `F5` / `F6` | Previous / Next tab |
 | | `F4` or `Ctrl+w` | Close current buffer |
 | | `F2` | Toggle file explorer sidebar |

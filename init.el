@@ -24,7 +24,7 @@
 ;;;   Ctrl+s            Save current file
 ;;;   Alt+s             Save all modified files
 ;;;   F4  (or Ctrl+w)   Close current tab / buffer
-;;;   Ctrl+e            Switch between open buffers (Quick Switch)
+;;;   Ctrl+e            Switch between open buffers & recent files (Quick Switch)
 ;;;   F5 / F6           Previous / Next tab (mouse click also works)
 ;;;   F2                Toggle file explorer sidebar on the left
 ;;;
@@ -192,7 +192,9 @@
 (global-auto-revert-mode 1)
 (setq global-auto-revert-non-file-buffers t)
 
-;; Remember recently opened files and cursor positions
+;; Remember recently opened files (persisted across restarts) and cursor positions
+(setq recentf-max-saved-items 200
+      recentf-max-menu-items 50)
 (recentf-mode 1)
 (save-place-mode 1)
 
@@ -547,6 +549,81 @@ Repeating the command consecutively cycles through older edit locations."
                  (buffer-name buf)
                  (line-number-at-pos))))))
 
+(defun my/switch-buffer-primary-p (buf)
+  "Return non-nil if BUF should appear ahead of recent files in `my/switch-buffer-or-recent'."
+  (let ((name (buffer-name buf)))
+    (or (buffer-file-name buf)
+        (not (string-prefix-p "*" name))
+        (with-current-buffer buf
+          (derived-mode-p 'dired-mode
+                          'term-mode
+                          'vterm-mode
+                          'my/agent-output-mode
+                          'my/git-commit-view-mode
+                          'grep-mode
+                          'compilation-mode)))))
+
+(defun my/switch-buffer-or-recent ()
+  "Switch to an open buffer or reopen a recently visited file (Ctrl+e).
+Shows active open file/tool buffers first (MRU order), then previously opened
+files from `recentf-list' (so fresh Emacs startups immediately show your recent
+files), and passive `*...*' system buffers last."
+  (interactive)
+  (let ((current (current-buffer))
+        (open-files (make-hash-table :test 'equal))
+        (open-entries '())
+        (system-entries '())
+        (recent-entries '()))
+    ;; Collect currently open buffers in MRU order
+    (dolist (buf (buffer-list))
+      (let ((name (buffer-name buf))
+            (file (buffer-file-name buf)))
+        (when file
+          (puthash (or (ignore-errors (file-truename file))
+                       (expand-file-name file))
+                   t open-files))
+        (unless (or (eq buf current)
+                    (string-prefix-p " " name))
+          (let* ((dir (when file
+                        (abbreviate-file-name (file-name-directory file))))
+                 (label (if dir
+                            (format "[open]    %s  (%s)" name dir)
+                          (format "[open]    %s" name)))
+                 (entry (cons label (cons 'buffer buf))))
+            (if (my/switch-buffer-primary-p buf)
+                (push entry open-entries)
+              (push entry system-entries))))))
+    ;; Collect recent files not currently open
+    (when (bound-and-true-p recentf-list)
+      (dolist (file recentf-list)
+        (let* ((remote (file-remote-p file))
+               (canonical (if remote
+                              file
+                            (or (ignore-errors (file-truename file))
+                                (expand-file-name file)))))
+          (when (and (not (gethash canonical open-files))
+                     (or remote (file-exists-p file)))
+            (puthash canonical t open-files)
+            (let* ((base (file-name-nondirectory (directory-file-name file)))
+                   (dir (abbreviate-file-name (or (file-name-directory file) "")))
+                   (label (format "[recent]  %s  (%s)" base dir)))
+              (push (cons label (cons 'file file)) recent-entries))))))
+    (let ((candidates (append (nreverse open-entries)
+                              (nreverse recent-entries)
+                              (nreverse system-entries))))
+      (if (null candidates)
+          (call-interactively #'find-file)
+        (let* ((table (lambda (string pred action)
+                        (if (eq action 'metadata)
+                            '(metadata (display-sort-function . identity)
+                                       (cycle-sort-function . identity))
+                          (complete-with-action action candidates string pred))))
+               (choice (completing-read "Switch buffer or recent file: " table nil t))
+               (target (cdr (assoc choice candidates))))
+          (pcase (car target)
+            ('buffer (switch-to-buffer (cdr target)))
+            ('file   (find-file (cdr target)))))))))
+
 (defun my/toggle-file-explorer ()
   "Toggle a left-side file explorer sidebar (similar to Eclipse Project Explorer)."
   (interactive)
@@ -606,7 +683,7 @@ Repeating the command consecutively cycles through older edit locations."
 (keymap-global-set "M-s"       #'save-some-buffers)
 (keymap-global-set "<f4>"      #'kill-current-buffer)
 (keymap-global-set "C-w"       #'kill-current-buffer)
-(keymap-global-set "C-e"       #'switch-to-buffer)
+(keymap-global-set "C-e"       #'my/switch-buffer-or-recent)
 (keymap-global-set "<f5>"      #'tab-line-switch-to-prev-tab)
 (keymap-global-set "<f6>"      #'tab-line-switch-to-next-tab)
 (keymap-global-set "<f2>"      #'my/toggle-file-explorer)
