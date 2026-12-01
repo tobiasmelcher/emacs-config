@@ -101,6 +101,58 @@
 (require 'subr-x)
 
 ;;; ----------------------------------------------------------------------------
+;;; 0. Performance & Garbage Collection
+;;; ----------------------------------------------------------------------------
+
+;; Default `gc-cons-threshold' is only 800 KB, which triggers frequent GC pauses.
+;; Raise it during startup, then settle on a balanced 32 MB steady state so
+;; interactive editing stays snappy without long stop-the-world pauses.
+(defconst my/gc-cons-threshold-normal (* 32 1024 1024)
+  "Steady-state garbage collection threshold (32 MB).")
+
+(defconst my/gc-cons-threshold-high (* 128 1024 1024)
+  "Temporary high GC threshold during startup and active minibuffer filtering.")
+
+(setq gc-cons-threshold my/gc-cons-threshold-high
+      gc-cons-percentage 0.2)
+
+(add-hook 'emacs-startup-hook
+          (lambda ()
+            (setq gc-cons-threshold my/gc-cons-threshold-normal
+                  gc-cons-percentage 0.2)))
+
+;; Defer GC during live-filtered minibuffer prompts (Alt+m, Alt+o, Ctrl+p, Ctrl+e)
+(add-hook 'minibuffer-setup-hook
+          (lambda ()
+            (setq gc-cons-threshold my/gc-cons-threshold-high)))
+(add-hook 'minibuffer-exit-hook
+          (lambda ()
+            (when (<= (minibuffer-depth) 1)
+              (setq gc-cons-threshold my/gc-cons-threshold-normal))))
+
+;; Increase subprocess I/O buffer (default is 4 KB-64 KB); speeds up git, find, grep, vdiff, LSP
+(setq read-process-output-max (* 1024 1024))
+
+;; Only check Git in VC (avoid probing CVS, SVN, RCS, Hg, Bzr on every file open)
+(setq vc-handled-backends '(Git))
+
+;; Speed up long-line rendering and protect against minified files (e.g., JS/JSON)
+(setq-default bidi-display-reordering 'left-to-right
+              bidi-paragraph-direction 'left-to-right)
+(setq bidi-inhibit-bpa t
+      redisplay-skip-fontification-on-input t)
+(when (fboundp 'global-so-long-mode)
+  (global-so-long-mode 1))
+
+;; GUI responsiveness: keep font caches across GC and avoid implied frame resizes
+(setq inhibit-compacting-font-caches t
+      frame-inhibit-implied-resize t)
+
+;; Keep background native-compilation warnings from popping up windows (Emacs 29/30+)
+(when (boundp 'native-comp-async-report-warnings-errors)
+  (setq native-comp-async-report-warnings-errors 'silent))
+
+;;; ----------------------------------------------------------------------------
 ;;; 1. Core Behavior & CUA Mode (Ctrl+C / Ctrl+X / Ctrl+V / Ctrl+Z)
 ;;; ----------------------------------------------------------------------------
 
