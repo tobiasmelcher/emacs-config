@@ -84,6 +84,9 @@
 ;;;   Using Emacs shortcuts inside vterm (libvterm):
 ;;;     ESC             Sent straight to the terminal program (e.g., close agy popups),
 ;;;                     even in terminal Emacs (`-nw'), without opening a prefix menu.
+;;;     Ctrl+v / Cmd+v  Smart paste: pastes text via `vterm-yank', or forwards Ctrl+v
+;;;                     to `agy'/`codex' when the macOS clipboard holds an image.
+;;;     Drag & Drop     Drop an image/file onto vterm (GUI) to insert its file path.
 ;;;     Ctrl+e          Switch open buffers & recent files directly from vterm.
 ;;;     Ctrl+w          Close the current vterm buffer.
 ;;;     F5 / F6         Switch tabs directly from vterm.
@@ -658,14 +661,90 @@ files), and passive `*...*' system buffers last."
 
 ;; Disable line numbers, line highlight, and scroll margin inside vterm
 ;; buffers so full-screen TUI applications (e.g., agy) render cleanly.
+;; Also intercept GUI drag-and-drop so dropped files/images insert their path.
+(defun my/vterm-dnd-file (uri _action)
+  "Insert a dragged file's path into the current `vterm' buffer instead of opening it."
+  (let ((file (dnd-get-local-file-name uri t)))
+    (when (and file (derived-mode-p 'vterm-mode))
+      (vterm-send-string (concat (shell-quote-argument file) " "))
+      'private)))
+
 (defun my/setup-vterm-buffer ()
-  "Disable editor visual overlays inside `vterm' buffers."
+  "Disable editor visual overlays and configure file drop inside `vterm' buffers."
   (display-line-numbers-mode -1)
   (setq-local global-hl-line-mode nil)
   (setq-local scroll-margin 0)
-  (setq-local truncate-lines nil))
+  (setq-local truncate-lines nil)
+  (setq-local dnd-protocol-alist
+              (cons '("^file:" . my/vterm-dnd-file)
+                    (bound-and-true-p dnd-protocol-alist))))
 
 (add-hook 'vterm-mode-hook #'my/setup-vterm-buffer)
+
+;; Smart clipboard paste for `vterm' (text + images for agy / codex):
+;; Modern TUIs (`agy', `codex') read images directly from the system clipboard
+;; when they receive literal Ctrl+v (`0x16'). Because `cua-mode' intercepts
+;; `C-v' globally, remap `cua-paste' and `yank' inside `vterm-mode' to forward
+;; literal Ctrl+v when the clipboard holds an image, and call `vterm-yank'
+;; when it holds text.
+(defun my/clipboard-has-image-p ()
+  "Return non-nil if the system clipboard currently holds image data."
+  (cond
+   ((and (eq system-type 'darwin) (executable-find "osascript"))
+    (with-temp-buffer
+      (when (zerop (call-process "osascript" nil '(t nil) nil "-e" "clipboard info"))
+        (let ((info (buffer-string)))
+          (and (string-match-p "PNGf\\|TIFF picture\\|JPEG picture\\|GIF picture" info)
+               (not (string-match-p "furl" info))
+               (or (string-match-p "PNGf\\|JPEG picture\\|GIF picture" info)
+                   (not (string-match-p "utf8\\|Unicode text" info))))))))
+   ((and (display-graphic-p) (executable-find "wl-paste"))
+    (with-temp-buffer
+      (when (zerop (call-process "wl-paste" nil '(t nil) nil "--list-types"))
+        (let ((types (buffer-string)))
+          (and (string-match-p "^image/" types)
+               (not (string-match-p "^text/plain" types)))))))
+   (t nil)))
+
+(defun my/vterm-smart-paste ()
+  "Paste into `vterm': forward Ctrl+v for clipboard images, else `vterm-yank' text."
+  (interactive)
+  (if (my/clipboard-has-image-p)
+      (vterm-send-key "v" nil nil t)
+    (vterm-yank)))
+
+(defun my/vterm-paste-clipboard-image-path ()
+  "Save the current clipboard image to a temporary PNG and insert its path into `vterm'."
+  (interactive)
+  (unless (derived-mode-p 'vterm-mode)
+    (user-error "Switch to a `vterm' buffer first"))
+  (let ((out-file (expand-file-name
+                   (format "vterm-clipboard-%s.png"
+                           (format-time-string "%Y%m%d-%H%M%S"))
+                   temporary-file-directory)))
+    (cond
+     ((and (eq system-type 'darwin) (executable-find "osascript"))
+      (let* ((jxa (concat
+                   "ObjC.import('AppKit');"
+                   "var pb = $.NSPasteboard.generalPasteboard;"
+                   "var img = $.NSImage.alloc.initWithPasteboard(pb);"
+                   "if (!img || img.isNil()) { throw new Error('No image on clipboard'); }"
+                   "var rep = $.NSBitmapImageRep.imageRepWithData(img.TIFFRepresentation);"
+                   "var png = rep.representationUsingTypeProperties($.NSBitmapImageFileTypePNG, $({}));"
+                   "if (!png || png.isNil()) { throw new Error('Failed to encode PNG'); }"
+                   "png.writeToFileAtomically(" (json-encode out-file) ", true);"))
+             (exit-code (call-process "osascript" nil nil nil "-l" "JavaScript" "-e" jxa)))
+        (unless (and (zerop exit-code) (file-exists-p out-file))
+          (user-error "No image found on macOS clipboard"))))
+     ((executable-find "wl-paste")
+      (let ((exit-code (call-process "wl-paste" nil `(:file ,out-file) nil "--type" "image/png")))
+        (unless (and (zerop exit-code) (> (file-attribute-size (file-attributes out-file)) 0))
+          (ignore-errors (delete-file out-file))
+          (user-error "No PNG image found on Wayland clipboard"))))
+     (t
+      (user-error "Clipboard image export requires macOS (`osascript') or Wayland (`wl-paste')")))
+    (vterm-send-string (concat (shell-quote-argument out-file) " "))
+    (message "Inserted clipboard image path: %s" out-file)))
 
 ;; Terminal Emacs (`-nw') bare-ESC fix for `vterm':
 ;; In terminal Emacs, pressing ESC sends raw byte 0x1b (`\e'), which normally
@@ -702,11 +781,15 @@ files), and passive `*...*' system buffers last."
 (add-hook 'emacs-startup-hook #'my/install-vterm-tty-esc-decoder 90)
 (add-hook 'after-make-frame-functions #'my/install-vterm-tty-esc-decoder 90)
 
-;; Allow direct buffer, tab, close, and explorer shortcuts from inside vterm:
+;; Allow direct buffer, tab, close, paste, and explorer shortcuts from inside vterm:
 (with-eval-after-load 'vterm
   (add-to-list 'vterm-keymap-exceptions "C-e")
   (add-to-list 'vterm-keymap-exceptions "C-w")
   (keymap-set vterm-mode-map "<escape>" #'vterm-send-escape)
+  (keymap-set vterm-mode-map "<remap> <cua-paste>" #'my/vterm-smart-paste)
+  (keymap-set vterm-mode-map "<remap> <yank>" #'my/vterm-smart-paste)
+  (when (eq system-type 'darwin)
+    (keymap-set vterm-mode-map "s-v" #'my/vterm-smart-paste))
   (keymap-set vterm-mode-map "C-e" #'my/switch-buffer-or-recent)
   (keymap-set vterm-copy-mode-map "C-e" #'my/switch-buffer-or-recent)
   (keymap-set vterm-mode-map "C-w" #'kill-current-buffer)
@@ -1535,6 +1618,7 @@ Pass prefix arg C-u (CHOOSE-TARGET) to always open the target picker."
     ("vdiff: Compare two open buffers"                             . vdiff-buffers)
     ;; Terminal
     ("Terminal: Open terminal (vterm)"                             . my/open-terminal)
+    ("Terminal: Paste clipboard image as temp file path (vterm)"   . my/vterm-paste-clipboard-image-path)
     ;; Files & Explorer
     ("Files: Toggle file explorer sidebar"                         . my/toggle-file-explorer)
     ("Files: Find resource in project/directory"                   . my/eclipse-open-resource)
