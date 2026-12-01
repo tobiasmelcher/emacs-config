@@ -75,7 +75,10 @@
 ;;;     F8 (or C-c h)   Reopen vdiff menu (if dismissed)
 ;;;     C-c q           Quit vdiff directly (without menu)
 ;;;
-;;; --- Terminal in Emacs (vterm / ansi-term) ----------------------------------
+;;; --- Terminal & AI Agents (agy / codex) -------------------------------------
+;;;   Alt+a             Send prompt + selected region (or current line) to a
+;;;                     running agent (live vterm/ansi-term TUI, `agy', or `codex')
+;;;                     (C-u Alt+a = always show target picker)
 ;;;   Alt+m             Choose "Terminal: Open terminal (vterm / ansi-term)"
 ;;;                     (uses `vterm' automatically if installed, else `ansi-term')
 ;;;
@@ -1109,11 +1112,308 @@ Each entry contains :status (e.g., \"M\", \"A\", \"D\", \"R100\"), :path, and op
     (my/git-show-commit-view repo-root rev)))
 
 ;;; ----------------------------------------------------------------------------
-;;; 9. Command Palette (Alt+m -> my/commands)
+;;; 9. AI Agent Integration (agy & codex)
+;;; ----------------------------------------------------------------------------
+
+(defvar my/agent-prompt-history nil
+  "Minibuffer history for prompts sent via `my/agent-send-prompt'.")
+
+(defvar my/agent-default-target nil
+  "Optional default target for `my/agent-send-prompt'.
+Set to `terminal', `agy-latest', or `codex-latest' (e.g., in ~/.emacs.d/local.el)
+to skip the target picker. Pass prefix arg C-u Alt+a to always choose.")
+
+(defun my/agent-buffer-language ()
+  "Return a Markdown code-fence language name derived from `major-mode'."
+  (pcase major-mode
+    ('emacs-lisp-mode "elisp")
+    ((or 'js-mode 'js2-mode 'js-ts-mode) "javascript")
+    ((or 'typescript-mode 'typescript-ts-mode) "typescript")
+    ('tsx-ts-mode "tsx")
+    ((or 'python-mode 'python-ts-mode) "python")
+    ((or 'sh-mode 'bash-ts-mode) "bash")
+    ((or 'c++-mode 'c++-ts-mode) "cpp")
+    (_ (let ((name (symbol-name major-mode)))
+         (replace-regexp-in-string "\\(?:-ts\\)?-mode\\'" "" name)))))
+
+(defun my/agent-capture-context ()
+  "Capture selected region (or current line) and metadata from the current buffer."
+  (let* ((has-region (use-region-p))
+         (beg (if has-region (region-beginning) (line-beginning-position)))
+         (raw-end (if has-region (region-end) (line-end-position)))
+         (end (if (and has-region
+                       (> raw-end beg)
+                       (save-excursion (goto-char raw-end) (bolp)))
+                  (1- raw-end)
+                raw-end))
+         (start-line (line-number-at-pos beg))
+         (end-line (line-number-at-pos end))
+         (text (buffer-substring-no-properties beg end))
+         (repo-root (when buffer-file-name
+                      (locate-dominating-file buffer-file-name ".git")))
+         (dir (or repo-root default-directory))
+         (file (cond
+                ((and buffer-file-name repo-root)
+                 (file-relative-name (file-truename buffer-file-name)
+                                     (file-truename repo-root)))
+                (buffer-file-name
+                 (abbreviate-file-name buffer-file-name))
+                (t (buffer-name))))
+         (range (if (= start-line end-line)
+                    (format "%s:%d" file start-line)
+                  (format "%s:%d-%d" file start-line end-line))))
+    (list :file file
+          :start-line start-line
+          :end-line end-line
+          :range range
+          :lang (my/agent-buffer-language)
+          :text text
+          :dir (expand-file-name dir))))
+
+(defun my/agent-format-prompt (instruction ctx)
+  "Combine user INSTRUCTION with captured editor context CTX."
+  (format "%s\n\nContext (`%s`):\n```%s\n%s\n```"
+          (string-trim instruction)
+          (plist-get ctx :range)
+          (plist-get ctx :lang)
+          (plist-get ctx :text)))
+
+(defun my/agent-terminal-buffers ()
+  "Return live `vterm' and `ansi-term' buffers with active processes."
+  (cl-remove-if-not
+   (lambda (buf)
+     (and (buffer-live-p buf)
+          (get-buffer-process buf)
+          (with-current-buffer buf
+            (derived-mode-p 'vterm-mode 'term-mode))))
+   (buffer-list)))
+
+(defun my/agent-send-to-terminal (buf text)
+  "Inject TEXT into live terminal buffer BUF using bracketed paste and submit it."
+  (unless (and (buffer-live-p buf) (get-buffer-process buf))
+    (user-error "Terminal buffer %s is no longer running" (buffer-name buf)))
+  (with-current-buffer buf
+    (cond
+     ((derived-mode-p 'vterm-mode)
+      (vterm-send-string text t)
+      (run-at-time 0.15 nil
+                   (lambda (target-buf)
+                     (when (and (buffer-live-p target-buf)
+                                (get-buffer-process target-buf))
+                       (with-current-buffer target-buf
+                         (vterm-send-return))))
+                   buf))
+     ((derived-mode-p 'term-mode)
+      (term-send-raw-string (concat "\e[200~" text "\e[201~"))
+      (run-at-time 0.15 nil
+                   (lambda (target-buf)
+                     (when (and (buffer-live-p target-buf)
+                                (get-buffer-process target-buf))
+                       (with-current-buffer target-buf
+                         (term-send-raw-string "\r"))))
+                   buf))
+     (t
+      (user-error "Unsupported terminal mode in %s" (buffer-name buf)))))
+  (display-buffer buf)
+  (message "Sent prompt to live terminal %s." (buffer-name buf)))
+
+(defun my/agent-pick-agy-conversation ()
+  "List saved `agy' conversations (newest first) and return the selected ID."
+  (unless (executable-find "agy")
+    (user-error "`agy' executable not found in PATH"))
+  (let ((entries '()))
+    (with-temp-buffer
+      (let ((exit-code (call-process "agy" nil '(t nil) nil
+                                     "conversations" "list" "--sort" "age" "--limit" "0")))
+        (unless (zerop exit-code)
+          (user-error "Failed to list agy conversations"))
+        (goto-char (point-min))
+        (while (not (eobp))
+          (let ((line (buffer-substring-no-properties
+                       (line-beginning-position)
+                       (line-end-position))))
+            (when (string-match
+                   "^\\([0-9a-f]\\{8\\}-[0-9a-f]\\{4\\}-[0-9a-f]\\{4\\}-[0-9a-f]\\{4\\}-[0-9a-f]\\{12\\}\\)[ \t]+\\([^ \t]+\\(?: [A-Za-z]+\\)?\\)[ \t]+\\([0-9]\\{4\\}-[0-9]\\{2\\}-[0-9]\\{2\\} [0-9]\\{2\\}:[0-9]\\{2\\}\\)[ \t]+\\([^ \t]+\\)[ \t]*\\(.*\\)$"
+                   line)
+              (let* ((id (match-string 1 line))
+                     (date (match-string 3 line))
+                     (status (match-string 4 line))
+                     (title (string-trim (match-string 5 line)))
+                     (label (format "%s  [%-7s]  %s  (%s)"
+                                    date status
+                                    (if (string-empty-p title) "(untitled)" title)
+                                    (substring id 0 8))))
+                (push (cons label id) entries))))
+          (forward-line 1))))
+    (unless entries
+      (user-error "No saved agy conversations found"))
+    ;; `agy conversations list --sort age' prints oldest first; `push' already reversed it to newest first.
+    (let* ((table (lambda (string pred action)
+                    (if (eq action 'metadata)
+                        '(metadata (display-sort-function . identity)
+                                   (cycle-sort-function . identity))
+                      (complete-with-action action entries string pred))))
+           (choice (completing-read "Select agy conversation: " table nil t)))
+      (cdr (assoc choice entries)))))
+
+(define-derived-mode my/agent-output-mode special-mode "Agent-Output"
+  "Major mode for streaming asynchronous output from AI agent CLI runs."
+  (setq-local truncate-lines nil)
+  (setq-local header-line-format
+              (concat " "
+                      (propertize "Agent Output" 'face 'bold)
+                      " │ "
+                      (propertize "q" 'face 'bold) ": Close")))
+
+(defun my/agent-run-cli (label dir command)
+  "Run CLI COMMAND asynchronously in DIR and stream output to `*agent-output*'."
+  (require 'ansi-color)
+  (let* ((default-directory dir)
+         (buf (get-buffer-create "*agent-output*")))
+    (with-current-buffer buf
+      (unless (derived-mode-p 'my/agent-output-mode)
+        (my/agent-output-mode))
+      (let ((inhibit-read-only t))
+        (goto-char (point-max))
+        (unless (bobp)
+          (insert "\n"))
+        (insert (propertize (make-string 78 ?─) 'face 'shadow) "\n")
+        (insert (propertize (format "[%s] %s (%s)\n"
+                                    (format-time-string "%H:%M:%S")
+                                    label
+                                    (abbreviate-file-name dir))
+                            'face 'bold))
+        (insert (propertize (make-string 78 ?─) 'face 'shadow) "\n")))
+    (display-buffer buf)
+    (make-process
+     :name (format "agent-%s" label)
+     :buffer buf
+     :command command
+     :connection-type 'pipe
+     :noquery t
+     :filter (lambda (proc chunk)
+               (let ((pbuf (process-buffer proc)))
+                 (when (buffer-live-p pbuf)
+                   (with-current-buffer pbuf
+                     (let* ((win (get-buffer-window pbuf t))
+                            (at-end (or (not win) (= (window-point win) (point-max))))
+                            (inhibit-read-only t)
+                            (start (point-max)))
+                       (save-excursion
+                         (goto-char start)
+                         (insert chunk)
+                         (ansi-color-apply-on-region start (point)))
+                       (when (and win at-end)
+                         (set-window-point win (point-max))))))))
+     :sentinel (lambda (proc event)
+                 (let ((pbuf (process-buffer proc))
+                       (msg (string-trim event)))
+                   (when (buffer-live-p pbuf)
+                     (with-current-buffer pbuf
+                       (let ((inhibit-read-only t))
+                         (save-excursion
+                           (goto-char (point-max))
+                           (insert "\n"
+                                   (propertize (format "[%s] Done (%s)\n"
+                                                       (format-time-string "%H:%M:%S")
+                                                       msg)
+                                               'face 'shadow))))))
+                   (message "Agent (%s): %s" label msg))))
+    (message "Running %s asynchronously..." label)))
+
+(defun my/agent-target-candidates ()
+  "Build ordered list of (LABEL . SPEC) targets for `my/agent-send-prompt'."
+  (let ((targets '()))
+    (dolist (buf (my/agent-terminal-buffers))
+      (push (cons (format "Live terminal: %s (queue into running TUI)" (buffer-name buf))
+                  (list :kind 'terminal :buffer buf))
+            targets))
+    (when (executable-find "agy")
+      (push (cons "agy: Continue latest session (agy --continue --print)"
+                  (list :kind 'agy-latest))
+            targets)
+      (push (cons "agy: Pick conversation... (agy --conversation <id> --print)"
+                  (list :kind 'agy-pick))
+            targets))
+    (when (executable-find "codex")
+      (push (cons "codex: Resume latest session (codex exec resume --last)"
+                  (list :kind 'codex-latest))
+            targets)
+      (push (cons "codex: Resume session by ID... (codex exec resume <id>)"
+                  (list :kind 'codex-id))
+            targets))
+    (nreverse targets)))
+
+(defun my/agent-send-prompt (&optional choose-target)
+  "Ask for a prompt, attach the selected region (or current line), and send to an agent.
+Supports injecting directly into a running Emacs terminal (`vterm' / `ansi-term')
+or continuing a session via `agy' or `codex' CLI.
+Pass prefix arg C-u (CHOOSE-TARGET) to always open the target picker."
+  (interactive "P")
+  (let* ((ctx (my/agent-capture-context))
+         (instruction (read-string
+                       (format "Prompt for agent (%s): " (plist-get ctx :range))
+                       nil 'my/agent-prompt-history)))
+    (when (string-empty-p (string-trim instruction))
+      (user-error "Prompt cannot be empty"))
+    (let* ((full-prompt (my/agent-format-prompt instruction ctx))
+           (targets (my/agent-target-candidates))
+           (spec
+            (cond
+             ((null targets)
+              (user-error "No live terminal buffer and neither `agy' nor `codex' found in PATH"))
+             ((and (not choose-target) my/agent-default-target)
+              (or (cl-some (lambda (item)
+                             (when (eq (plist-get (cdr item) :kind) my/agent-default-target)
+                               (cdr item)))
+                           targets)
+                  (cdr (car targets))))
+             ((= (length targets) 1)
+              (cdr (car targets)))
+             (t
+              (let* ((table (lambda (string pred action)
+                              (if (eq action 'metadata)
+                                  '(metadata (display-sort-function . identity)
+                                             (cycle-sort-function . identity))
+                                (complete-with-action action targets string pred))))
+                     (choice (completing-read "Send prompt to: " table nil t)))
+                (cdr (assoc choice targets)))))))
+      (pcase (plist-get spec :kind)
+        ('terminal
+         (my/agent-send-to-terminal (plist-get spec :buffer) full-prompt))
+        ('agy-latest
+         (my/agent-run-cli "agy (latest)"
+                           (plist-get ctx :dir)
+                           (list "agy" "--continue" (concat "--print=" full-prompt))))
+        ('agy-pick
+         (let ((conv-id (my/agent-pick-agy-conversation)))
+           (my/agent-run-cli (format "agy (%s)" (substring conv-id 0 8))
+                             (plist-get ctx :dir)
+                             (list "agy"
+                                   (concat "--conversation=" conv-id)
+                                   (concat "--print=" full-prompt)))))
+        ('codex-latest
+         (my/agent-run-cli "codex (latest)"
+                           (plist-get ctx :dir)
+                           (list "codex" "exec" "resume" "--last" full-prompt)))
+        ('codex-id
+         (let ((session-id (string-trim (read-string "Codex session ID: "))))
+           (when (string-empty-p session-id)
+             (user-error "Session ID cannot be empty"))
+           (my/agent-run-cli (format "codex (%s)" session-id)
+                             (plist-get ctx :dir)
+                             (list "codex" "exec" "resume" session-id full-prompt))))))))
+
+(keymap-global-set "M-a" #'my/agent-send-prompt)
+
+;;; ----------------------------------------------------------------------------
+;;; 10. Command Palette (Alt+m -> my/commands)
 ;;; ----------------------------------------------------------------------------
 
 (defvar my/command-list
-  '(;; Git & vdiff (centralized under Alt+m so no extra global shortcuts are needed)
+  '(;; AI Agents (agy / codex)
+    ("Agent: Send prompt + selection/line (agy / codex / term)"    . my/agent-send-prompt)
+    ;; Git & vdiff (centralized under Alt+m so no extra global shortcuts are needed)
     ("Git (Repo): Changed files (status) -> HEAD vs. working tree" . my/vdiff-git-status)
     ("Git (Branch): All commits -> details & files -> diff"        . my/vdiff-git-branch-history)
     ("Git (File): Pick commit -> historical vs. current file"      . my/vdiff-git-history)
@@ -1181,7 +1481,7 @@ Each entry contains :status (e.g., \"M\", \"A\", \"D\", \"R100\"), :path, and op
 (keymap-global-set "M-m" #'my/commands)
 
 ;;; ----------------------------------------------------------------------------
-;;; 10. Machine-Local Overrides (~/.emacs.d/local.el, outside Git)
+;;; 11. Machine-Local Overrides (~/.emacs.d/local.el, outside Git)
 ;;; ----------------------------------------------------------------------------
 
 (let ((local-config (expand-file-name "local.el" user-emacs-directory)))

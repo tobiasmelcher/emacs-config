@@ -14,7 +14,9 @@ A self-contained, Eclipse-style GNU Emacs configuration designed to work identic
   - Branch commit log -> commit details & changed files -> 2-way diff
   - Single-file Git history and per-commit diffs
 - **Automatic package installation** — missing MELPA packages (`vdiff` and its dependencies) are installed automatically on first startup (with graceful offline fallback).
+- **AI Agent prompt sender (`Alt+a`)** — asks for a prompt, attaches your selected region (or current line + file/line range), and sends it directly to a live `vterm`/`ansi-term` TUI (queued via bracketed paste) or continues an `agy` / `codex` session asynchronously.
 - **Embedded terminal support (`vterm` / `ansi-term`)** — automatically uses `vterm` (`libvterm`) if installed, otherwise falls back to built-in `ansi-term` with your system `$SHELL`.
+- **Performance tuned** — adaptive GC (`128 MB` during startup & minibuffer filtering, `32 MB` steady state), `1 MB` subprocess I/O buffer (`read-process-output-max`), Git-only VC probing, and `global-so-long-mode`.
 - **macOS GUI ready**:
   - Left `Option` acts as `Meta` (`Alt`); Right `Option` stays macOS default so international keyboard layouts can still type `@ [ ] { } \ | ~`.
   - Automatically adds Homebrew paths (`/opt/homebrew/bin`, `/usr/local/bin`) to `exec-path` and `PATH`.
@@ -112,6 +114,9 @@ Example `~/.emacs.d/local.el` for macOS GUI:
 (when (display-graphic-p)
   (set-face-attribute 'default nil :family "Menlo" :height 140))
 
+;; Optional: skip the target picker in Alt+a (`terminal', `agy-latest', or `codex-latest')
+;; (setq my/agent-default-target 'terminal)
+
 ;; Optional: switch to light theme on this machine
 ;; (disable-theme 'modus-vivendi)
 ;; (load-theme 'modus-operandi t)
@@ -123,7 +128,8 @@ Example `~/.emacs.d/local.el` for macOS GUI:
 
 | Category | Shortcut | Action |
 |---|---|---|
-| **Palette** | `Alt+m` | Open command palette (`my/commands`: Git, vdiff, terminal, tools) |
+| **Palette & Agent** | `Alt+m` | Open command palette (`my/commands`: Git, vdiff, terminal, agent, tools) |
+| | `Alt+a` | Send prompt + selected region (or current line) to `agy`, `codex`, or live terminal (`C-u Alt+a` picks target) |
 | **Files & Tabs** | `Ctrl+o` | Open file |
 | | `Alt+o` | Open Resource (recursive project/directory search; `C-u Alt+o` picks root dir) |
 | | `Ctrl+s` / `Alt+s` | Save current file / Save all modified files |
