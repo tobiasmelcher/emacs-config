@@ -1,0 +1,11 @@
+# OS / Editor artifacts
+.DS_Store
+*~
+\#*\#
+.\#*
+*.elc
+*.eln
+
+# Local/machine-specific files (keep these in ~/.emacs.d instead)
+local.el
+custom.el

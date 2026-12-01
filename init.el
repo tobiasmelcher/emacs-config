@@ -1,0 +1,1139 @@
+;;; init.el --- Eclipse-style Emacs configuration (Terminal -nw & macOS GUI) -*- lexical-binding: t; -*-
+
+;;; ============================================================================
+;;; KEYBOARD SHORTCUTS OVERVIEW (Eclipse-style, Terminal -nw & macOS GUI)
+;;; ============================================================================
+;;; Note: In terminal emulators (e.g., ChromeOS Terminal), many Ctrl+Shift
+;;; combinations cannot be distinguished or are intercepted by the terminal.
+;;; This configuration therefore uses 100% terminal-safe Eclipse shortcuts
+;;; (Ctrl, Alt, and F-keys) that work identically in macOS Emacs GUI.
+;;;
+;;; macOS keyboard note (e.g., German/European keyboard layout):
+;;;   Left Option key   = Alt / Meta (for Alt+m, Alt+o, Alt+d, Alt+Up/Down)
+;;;   Right Option key  = macOS default (for special characters like @[]{}\|~)
+;;;
+;;; --- Command Palette (all custom tools in one menu) -------------------------
+;;;   Alt+m             Open `my/commands': live-filtered list of all tools &
+;;;                     commands configured here (Git, vdiff, terminal, search,
+;;;                     navigation, editor, packages)
+;;;
+;;; --- Files & Tabs -----------------------------------------------------------
+;;;   Ctrl+o            Open file
+;;;   Alt+o             Find file recursively in project/directory (Open Resource)
+;;;                     (C-u Alt+o = choose starting directory first)
+;;;   Ctrl+s            Save current file
+;;;   Alt+s             Save all modified files
+;;;   F4  (or Ctrl+w)   Close current tab / buffer
+;;;   Ctrl+e            Switch between open buffers (Quick Switch)
+;;;   F5 / F6           Previous / Next tab (mouse click also works)
+;;;   F2                Toggle file explorer sidebar on the left
+;;;
+;;; --- Editing (CUA + Eclipse) ------------------------------------------------
+;;;   Ctrl+c            Copy (when region active; copies via OSC 52 in terminal)
+;;;   Ctrl+x            Cut (when region active)
+;;;   Ctrl+v            Paste (within Emacs)
+;;;   Ctrl+Shift+v      Paste from system clipboard into terminal
+;;;   Ctrl+z            Undo (does NOT suspend Emacs in terminal)
+;;;   Ctrl+y            Redo
+;;;   Ctrl+a            Select all
+;;;   Ctrl+d            Delete current line
+;;;   Alt+Up            Move current line up
+;;;   Alt+Down          Move current line down
+;;;   Alt+d             Duplicate current line (Eclipse Duplicate Line)
+;;;   Ctrl+/            Toggle comment on line/region (also Ctrl+7 on DE layout)
+;;;   Alt+f             Format / indent entire buffer (Eclipse Format)
+;;;   Ctrl+Space        Code completion (Content Assist)
+;;;   Alt+/             Word completion from open buffers
+;;;
+;;; --- Search & Navigation ----------------------------------------------------
+;;;   Ctrl+p            Live-filter all lines in current buffer (like Ctrl+e)
+;;;   Ctrl+f            Incremental search in file (Ctrl+f again = next match,
+;;;                     Enter = stay, Ctrl+g = cancel)
+;;;   Ctrl+r            Search & replace in current file
+;;;   Alt+h             Search across project (grep)
+;;;   Ctrl+l            Go to line number
+;;;   Ctrl+q            Jump to last edit location (across buffers, like Eclipse
+;;;                     Last Edit Location; repeat to step through older edits)
+;;;   F3                Go to definition (Eclipse Open Declaration)
+;;;   Alt+Left          Navigate back
+;;;   Alt+Right         Navigate forward
+;;;
+;;; --- Git & vdiff (via Alt+m -> my/commands) ---------------------------------
+;;;   All Git and vdiff tools are centralized in the command palette (Alt+m):
+;;;     - Git (Repo): Changed files (status) -> HEAD vs. working tree
+;;;     - Git (Branch): All commits -> details & files -> 2-way diff
+;;;     - Git (File): Pick commit -> historical version vs. current file
+;;;     - Git (File): Pick commit -> changes introduced by that commit
+;;;     - vdiff: Compare two files / two open buffers
+;;;
+;;;   Key bindings INSIDE vdiff (menu opens automatically):
+;;;     n / p           Next / previous difference (hunk)
+;;;     o / O           Open fold / open all folds
+;;;     c / C           Close fold / close all folds
+;;;     s / r           Send / receive change
+;;;     Q               Quit vdiff & restore windows
+;;;     F8 (or C-c h)   Reopen vdiff menu (if dismissed)
+;;;     C-c q           Quit vdiff directly (without menu)
+;;;
+;;; --- Terminal in Emacs (vterm / ansi-term) ----------------------------------
+;;;   Alt+m             Choose "Terminal: Open terminal (vterm / ansi-term)"
+;;;                     (uses `vterm' automatically if installed, else `ansi-term')
+;;;
+;;;   IMPORTANT - Using Emacs shortcuts inside ansi-term:
+;;;     In ansi-term char mode, most keys (like Ctrl+e) go straight to the shell.
+;;;
+;;;     Ctrl+c Ctrl+j   Enable Emacs mode (line mode): all Emacs shortcuts work
+;;;                     again (Ctrl+e, Ctrl+f, scrolling, copying).
+;;;     Ctrl+c Ctrl+k   Return to terminal mode (char mode).
+;;;     Ctrl+c Ctrl+c   Send a literal Ctrl+C to the running program.
+;;;     F5 / F6         Switch tabs directly (works without changing mode).
+;;;     F2              Toggle file explorer directly (works without changing mode).
+;;;
+;;; --- Essential Emacs Basics -------------------------------------------------
+;;;   Alt+x (M-x)       Run any Emacs command by name
+;;;   Ctrl+g            Cancel current command / prompt (emergency stop)
+;;;   F10               Open top menu bar (also clickable with mouse)
+;;;   F1                Emacs help (e.g., F1 k shows what a key binding does)
+;;;   Ctrl+x Ctrl+c     Quit Emacs (prompts for unsaved files)
+;;; ============================================================================
+
+(require 'cl-lib)
+(require 'subr-x)
+
+;;; ----------------------------------------------------------------------------
+;;; 1. Core Behavior & CUA Mode (Ctrl+C / Ctrl+X / Ctrl+V / Ctrl+Z)
+;;; ----------------------------------------------------------------------------
+
+;; Enable CUA mode: Copy/Cut/Paste/Undo like in Eclipse.
+;; When NO region is active, standard Emacs prefixes (C-x, C-c) still work.
+(cua-mode 1)
+(setq cua-auto-tabify-rectangles nil
+      cua-keep-region-after-copy t)
+
+;; Overwrite active selection when typing
+(delete-selection-mode 1)
+
+;; Prevent accidental suspension of Emacs in terminal (Ctrl+Z / Ctrl+X Ctrl+Z)
+(keymap-global-unset "C-x C-z")
+
+;; Skip startup screen, short y/n prompts, silence bell
+(setq inhibit-startup-screen t
+      use-short-answers t
+      ring-bell-function 'ignore)
+
+;; Store Emacs Customize settings in a separate file inside ~/.emacs.d
+(setq custom-file (expand-file-name "custom.el" user-emacs-directory))
+(when (file-exists-p custom-file)
+  (load custom-file nil 'nomessage))
+
+;; Keep backup and auto-save files out of project directories
+(let ((backup-dir (expand-file-name "backups/" user-emacs-directory)))
+  (make-directory backup-dir t)
+  (setq backup-directory-alist `(("." . ,backup-dir))
+        auto-save-file-name-transforms `((".*" ,backup-dir t))
+        create-lockfiles nil))
+
+;; Automatically reload files when changed externally (e.g., by git or CLI tools)
+(global-auto-revert-mode 1)
+(setq global-auto-revert-non-file-buffers t)
+
+;; Remember recently opened files and cursor positions
+(recentf-mode 1)
+(save-place-mode 1)
+
+;;; ----------------------------------------------------------------------------
+;;; 2. Platform Tweaks: macOS GUI vs. Terminal (-nw)
+;;; ----------------------------------------------------------------------------
+
+;; macOS: Left Option = Meta (Alt), Right Option kept as macOS default so
+;; international layouts can still type @, [, ], {, }, \, |, ~.
+;; Covers both GNU Emacs NS port (ns-*) and emacs-mac port (mac-*).
+(when (eq system-type 'darwin)
+  (setq ns-option-modifier 'meta
+        ns-right-option-modifier 'none
+        mac-option-modifier 'meta
+        mac-right-option-modifier 'none)
+  ;; GUI Emacs on macOS often does not inherit the shell PATH (e.g., Homebrew)
+  (dolist (dir '("/opt/homebrew/bin"
+                 "/opt/homebrew/sbin"
+                 "/usr/local/bin"
+                 "~/.local/bin"))
+    (let ((expanded (expand-file-name dir)))
+      (when (file-directory-p expanded)
+        (add-to-list 'exec-path expanded)
+        (unless (member expanded (split-string (or (getenv "PATH") "") path-separator t))
+          (setenv "PATH" (concat expanded path-separator (or (getenv "PATH") ""))))))))
+
+;; GUI optimizations (macOS / Linux desktop)
+(when (display-graphic-p)
+  (when (fboundp 'tool-bar-mode)
+    (tool-bar-mode -1))
+  (when (fboundp 'pixel-scroll-precision-mode)
+    (pixel-scroll-precision-mode 1)))
+
+;; Terminal optimizations (-nw): mouse clicks, wheel/touchpad, clipboard, borders
+(unless (display-graphic-p)
+  (xterm-mouse-mode 1)
+  (mouse-wheel-mode 1))
+
+;; OSC 52: Copying in terminal Emacs (Ctrl+C / Ctrl+X) also copies to the
+;; host system clipboard (paste into terminal via Ctrl+Shift+V).
+(defun my/osc52-copy (text)
+  "Copy TEXT to the system clipboard using an OSC 52 escape sequence."
+  (when (and (not (display-graphic-p))
+             (not noninteractive)
+             text
+             (> (length text) 0))
+    (let ((b64 (base64-encode-string (encode-coding-string text 'utf-8) t)))
+      (send-string-to-terminal (concat "\e]52;c;" b64 "\a")))))
+
+(unless (display-graphic-p)
+  (setq interprogram-cut-function #'my/osc52-copy)
+  ;; Clean thin Unicode vertical divider between split windows in terminal
+  (unless standard-display-table
+    (setq standard-display-table (make-display-table)))
+  (set-display-table-slot standard-display-table 'vertical-border (make-glyph-code ?│)))
+
+;;; ----------------------------------------------------------------------------
+;;; 3. Smooth Scrolling (no jarring half-screen jumps)
+;;; ----------------------------------------------------------------------------
+
+;; Never recenter abruptly when the cursor moves past the viewport edge
+(setq scroll-conservatively 101
+      scroll-step 1
+      scroll-margin 3
+      scroll-preserve-screen-position t
+      auto-window-vscroll nil
+      fast-but-imprecise-scrolling t
+      hscroll-step 1
+      hscroll-margin 3)
+
+;; Calm touchpad / mouse wheel scrolling in terminal (3 lines per step, no acceleration)
+(unless (display-graphic-p)
+  (setq mouse-wheel-scroll-amount '(3 ((shift) . 1))
+        mouse-wheel-progressive-speed nil
+        mouse-wheel-follow-mouse t))
+
+;;; ----------------------------------------------------------------------------
+;;; 4. Eclipse-style Appearance & Editor Comfort
+;;; ----------------------------------------------------------------------------
+
+;; High-contrast dark theme.
+;; For a light theme, replace 'modus-vivendi with 'modus-operandi
+;; (or override it in ~/.emacs.d/local.el).
+(load-theme 'modus-vivendi t)
+
+;; Menu bar (F10, mouse, or macOS menu bar) & clickable file tabs on top
+(menu-bar-mode 1)
+(when (fboundp 'global-tab-line-mode)
+  (global-tab-line-mode 1))
+
+;; Line numbers & current-line highlight
+(global-display-line-numbers-mode 1)
+(global-hl-line-mode 1)
+(line-number-mode 1)
+(column-number-mode 1)
+
+;; Highlight matching parentheses and auto-close pairs
+(show-paren-mode 1)
+(electric-pair-mode 1)
+
+;; Indentation: 4 spaces instead of tabs (Eclipse default)
+(setq-default indent-tabs-mode nil
+              tab-width 4)
+
+;; Disable soft line wrapping (scroll horizontally on long lines)
+(setq-default truncate-lines t)
+(setq truncate-partial-width-windows nil)
+
+;; Syntax highlighting for .mjs and .cjs (ES/CommonJS modules)
+(add-to-list 'auto-mode-alist '("\\.[mc]js\\'" . js-mode))
+
+;; Vertical live-filtering completion for commands, buffers, and files
+(fido-vertical-mode 1)
+(setq completion-ignore-case t
+      read-file-name-completion-ignore-case t
+      read-buffer-completion-ignore-case t)
+
+;; Show available follow-up keybindings automatically (built into Emacs 30+)
+(when (fboundp 'which-key-mode)
+  (which-key-mode 1))
+
+;;; ----------------------------------------------------------------------------
+;;; 5. Helper Functions for Eclipse Workflows & Terminal
+;;; ----------------------------------------------------------------------------
+
+(defun my/eclipse-delete-line ()
+  "Delete the entire current line (like Ctrl+D in Eclipse)."
+  (interactive)
+  (delete-region (line-beginning-position)
+                 (min (point-max) (1+ (line-end-position)))))
+
+(defun my/move-line-up ()
+  "Move the current line up by one line (like Alt+Up in Eclipse)."
+  (interactive)
+  (when (> (line-number-at-pos) 1)
+    (let ((col (current-column)))
+      (transpose-lines 1)
+      (forward-line -2)
+      (move-to-column col))))
+
+(defun my/move-line-down ()
+  "Move the current line down by one line (like Alt+Down in Eclipse)."
+  (interactive)
+  (let ((col (current-column))
+        (orig (point)))
+    (if (and (zerop (forward-line 1)) (not (eobp)))
+        (progn
+          (transpose-lines 1)
+          (forward-line -1)
+          (move-to-column col))
+      (goto-char orig))))
+
+(defun my/duplicate-line ()
+  "Duplicate the current line below (Eclipse Duplicate Line)."
+  (interactive)
+  (let ((col (current-column))
+        (line (buffer-substring (line-beginning-position) (line-end-position))))
+    (end-of-line)
+    (newline)
+    (insert line)
+    (move-to-column col)))
+
+(defun my/eclipse-format-buffer ()
+  "Indent the entire buffer cleanly (Eclipse Format)."
+  (interactive)
+  (save-excursion
+    (indent-region (point-min) (point-max)))
+  (message "Buffer formatted."))
+
+(defvar my/open-resource-max-files 8000
+  "Maximum number of files Alt+o collects outside of Git projects.")
+
+(defvar my/open-resource-ignored-dirs
+  '(".git" "node_modules" ".cache" ".local" ".npm" ".yarn" ".pnpm-store"
+    ".cargo" ".rustup" ".venv" "venv" "dist" "build" "target" "out"
+    "__pycache__" ".next" ".nuxt" ".gemini" ".config" ".mozilla" ".nvm"
+    ".gradle" ".m2" "elpa" "backups" "coverage" "vendor" "Library")
+  "Directory names skipped by Alt+o during recursive file search for speed.")
+
+(defun my/find-files-recursive (dir max-depth max-files)
+  "Find files under DIR up to MAX-DEPTH and MAX-FILES, pruning ignored dirs.
+Returns (FILES . TRUNCATED-P)."
+  (let* ((default-directory (file-name-as-directory (expand-file-name dir)))
+         (prune-args
+          (let ((acc '()))
+            (dolist (d my/open-resource-ignored-dirs)
+              (when acc (push "-o" acc))
+              (push "-name" acc)
+              (push d acc))
+            (nreverse acc)))
+         (args (append (list "." "-maxdepth" (number-to-string max-depth)
+                             "(" "-type" "d" "(")
+                       prune-args
+                       (list ")" "-prune" ")" "-o" "-type" "f" "-print")))
+         (files '())
+         (count 0)
+         (truncated nil))
+    (with-temp-buffer
+      (apply #'call-process "find" nil '(t nil) nil args)
+      (goto-char (point-min))
+      (while (and (not (eobp)) (< count max-files))
+        (let ((line (buffer-substring-no-properties
+                     (line-beginning-position)
+                     (line-end-position))))
+          (when (string-prefix-p "./" line)
+            (setq line (substring line 2)))
+          (when (> (length line) 0)
+            (push line files)
+            (setq count (1+ count))))
+        (forward-line 1))
+      (when (not (eobp))
+        (setq truncated t)))
+    (cons (nreverse files) truncated)))
+
+(defun my/eclipse-open-resource (&optional choose-dir)
+  "Quick recursive file finder (Alt+o, like Eclipse Open Resource).
+Inside a Git project, delegates to `project-find-file'.
+Outside a project (e.g., ~ or ~/git), recursively searches subdirectories
+with depth and count limits. Pass prefix arg C-u Alt+o to pick the root dir."
+  (interactive "P")
+  (if (and (not choose-dir)
+           (fboundp 'project-current)
+           (project-current))
+      (call-interactively #'project-find-file)
+    (let* ((dir (if choose-dir
+                    (read-directory-name "Search directory: " default-directory nil t)
+                  default-directory))
+           (expanded (directory-file-name (expand-file-name dir)))
+           (home (directory-file-name (expand-file-name "~")))
+           (max-depth (if (string= expanded home) 4 5))
+           (res (my/find-files-recursive dir max-depth my/open-resource-max-files))
+           (files (car res))
+           (truncated (cdr res))
+           (short-dir (abbreviate-file-name (file-name-as-directory dir)))
+           (prompt (if truncated
+                       (format "File in %s (first %d): " short-dir my/open-resource-max-files)
+                     (format "File in %s (%d): " short-dir (length files)))))
+      (if (null files)
+          (call-interactively #'find-file)
+        (let ((choice (completing-read prompt files nil t)))
+          (find-file (expand-file-name choice dir)))))))
+
+(defun my/default-shell ()
+  "Return the system's default shell (e.g., /bin/zsh on macOS, /bin/bash on Linux)."
+  (or (let ((sh (getenv "SHELL")))
+        (and sh (file-executable-p sh) sh))
+      (and (file-executable-p "/bin/zsh") "/bin/zsh")
+      "/bin/bash"))
+
+(defun my/open-ansi-term ()
+  "Start `ansi-term' using the system default shell."
+  (interactive)
+  (ansi-term (my/default-shell)))
+
+(defun my/open-terminal ()
+  "Start `vterm' if installed, otherwise fall back to `ansi-term'."
+  (interactive)
+  (if (or (fboundp 'vterm) (locate-library "vterm"))
+      (progn
+        (require 'vterm)
+        (call-interactively #'vterm))
+    (my/open-ansi-term)))
+
+(defun my/search-lines-in-buffer ()
+  "Live-filter all non-empty lines in the current buffer and jump to selection."
+  (interactive)
+  (let ((lines '())
+        (line-num 1))
+    (save-excursion
+      (goto-char (point-min))
+      (while (not (eobp))
+        (let ((text (buffer-substring-no-properties
+                     (line-beginning-position)
+                     (line-end-position))))
+          (when (string-match-p "\\S-" text)
+            (push (cons (format "%4d: %s" line-num text) line-num) lines)))
+        (setq line-num (1+ line-num))
+        (forward-line 1)))
+    (setq lines (nreverse lines))
+    (if (null lines)
+        (message "Buffer contains no searchable lines.")
+      (let* ((table (lambda (string pred action)
+                      (if (eq action 'metadata)
+                          '(metadata (display-sort-function . identity)
+                                     (cycle-sort-function . identity))
+                        (complete-with-action action lines string pred))))
+             (choice (completing-read "Search line: " table nil t))
+             (target (cdr (assoc choice lines))))
+        (when target
+          (push-mark)
+          (goto-char (point-min))
+          (forward-line (1- target))
+          (recenter))))))
+
+(defvar my/edit-history nil
+  "List of markers recording recent edit locations (most recent first).")
+
+(defvar my/edit-history-max 50
+  "Maximum number of recorded edit locations.")
+
+(defvar my/edit-history-index 0
+  "Current index when stepping backward through edit history with Ctrl+q.")
+
+(defun my/record-edit-location (_beg _end _len)
+  "Record the current cursor location after an edit (across buffers)."
+  (when (and (not (minibufferp))
+             (eq (current-buffer) (window-buffer (selected-window)))
+             (not (derived-mode-p 'term-mode 'vterm-mode 'comint-mode 'dired-mode 'special-mode))
+             (or buffer-file-name
+                 (not (string-match-p "^[ *]" (buffer-name)))))
+    (setq my/edit-history
+          (cl-remove-if-not #'marker-buffer my/edit-history))
+    (let ((head (car my/edit-history)))
+      (if (and head
+               (eq (marker-buffer head) (current-buffer))
+               (< (abs (- (point) (marker-position head))) 120))
+          (set-marker head (point))
+        (push (copy-marker (point)) my/edit-history)
+        (when (> (length my/edit-history) my/edit-history-max)
+          (let ((tail (nthcdr my/edit-history-max my/edit-history)))
+            (dolist (m tail) (set-marker m nil))
+            (setcdr (nthcdr (1- my/edit-history-max) my/edit-history) nil)))))))
+
+(add-hook 'after-change-functions #'my/record-edit-location)
+
+(defun my/goto-last-edit-location ()
+  "Jump to the last edit location across buffers (like Ctrl+Q in Eclipse).
+Repeating the command consecutively cycles through older edit locations."
+  (interactive)
+  (setq my/edit-history
+        (cl-remove-if-not #'marker-buffer my/edit-history))
+  (if (null my/edit-history)
+      (message "No edit location recorded yet.")
+    (let ((count (length my/edit-history)))
+      (if (eq last-command 'my/goto-last-edit-location)
+          (setq my/edit-history-index (mod (1+ my/edit-history-index) count))
+        (let ((first (car my/edit-history)))
+          (if (and (> count 1)
+                   (eq (marker-buffer first) (current-buffer))
+                   (< (abs (- (point) (marker-position first))) 40))
+              (setq my/edit-history-index 1)
+            (setq my/edit-history-index 0))))
+      (let* ((target (nth my/edit-history-index my/edit-history))
+             (buf (marker-buffer target))
+             (pos (marker-position target)))
+        (switch-to-buffer buf)
+        (goto-char pos)
+        (recenter)
+        (message "Last edit %d/%d: %s (line %d)"
+                 (1+ my/edit-history-index)
+                 count
+                 (buffer-name buf)
+                 (line-number-at-pos))))))
+
+(defun my/toggle-file-explorer ()
+  "Toggle a left-side file explorer sidebar (similar to Eclipse Project Explorer)."
+  (interactive)
+  (let* ((dir default-directory)
+         (win (cl-find-if
+               (lambda (w) (window-parameter w 'my-explorer-window))
+               (window-list))))
+    (if win
+        (delete-window win)
+      (let* ((buf (dired-noselect dir))
+             (new-win (display-buffer-in-side-window
+                       buf '((side . left)
+                             (slot . 0)
+                             (window-width . 30)))))
+        (set-window-parameter new-win 'my-explorer-window t)
+        (with-current-buffer buf
+          (dired-hide-details-mode 1))
+        (select-window new-win)))))
+
+;;; ----------------------------------------------------------------------------
+;;; 6. Embedded Terminal Optimizations (ansi-term & vterm)
+;;; ----------------------------------------------------------------------------
+
+;; Disable line numbers, line highlight, and scroll margin inside terminal
+;; buffers so full-screen TUI applications render cleanly without jumping.
+(setq term-buffer-maximum-size 10000)
+
+(defun my/setup-embedded-terminal-buffer ()
+  "Disable editor visual overlays inside embedded terminal buffers."
+  (display-line-numbers-mode -1)
+  (setq-local global-hl-line-mode nil)
+  (setq-local scroll-margin 0)
+  (setq-local truncate-lines nil))
+
+(add-hook 'term-mode-hook #'my/setup-embedded-terminal-buffer)
+(add-hook 'vterm-mode-hook #'my/setup-embedded-terminal-buffer)
+
+;; Allow direct tab/explorer navigation from inside ansi-term & vterm:
+(with-eval-after-load 'term
+  (keymap-set term-raw-map "<f2>" #'my/toggle-file-explorer)
+  (keymap-set term-raw-map "<f5>" #'tab-line-switch-to-prev-tab)
+  (keymap-set term-raw-map "<f6>" #'tab-line-switch-to-next-tab))
+
+(with-eval-after-load 'vterm
+  (keymap-set vterm-mode-map "<f2>" #'my/toggle-file-explorer)
+  (keymap-set vterm-mode-map "<f5>" #'tab-line-switch-to-prev-tab)
+  (keymap-set vterm-mode-map "<f6>" #'tab-line-switch-to-next-tab))
+
+;;; ----------------------------------------------------------------------------
+;;; 7. Eclipse Keyboard Shortcuts (terminal-safe & GUI-compatible)
+;;; ----------------------------------------------------------------------------
+
+;; Files & Tabs
+(keymap-global-set "C-o"       #'find-file)
+(keymap-global-set "M-o"       #'my/eclipse-open-resource)
+(keymap-global-set "C-s"       #'save-buffer)
+(keymap-global-set "M-s"       #'save-some-buffers)
+(keymap-global-set "<f4>"      #'kill-current-buffer)
+(keymap-global-set "C-w"       #'kill-current-buffer)
+(keymap-global-set "C-e"       #'switch-to-buffer)
+(keymap-global-set "<f5>"      #'tab-line-switch-to-prev-tab)
+(keymap-global-set "<f6>"      #'tab-line-switch-to-next-tab)
+(keymap-global-set "<f2>"      #'my/toggle-file-explorer)
+
+;; Editing
+(keymap-global-set "C-y"       #'undo-redo)
+(keymap-global-set "C-a"       #'mark-whole-buffer)
+(keymap-global-set "C-d"       #'my/eclipse-delete-line)
+(keymap-global-set "M-<up>"    #'my/move-line-up)
+(keymap-global-set "M-<down>"  #'my/move-line-down)
+(keymap-global-set "M-d"       #'my/duplicate-line)
+(keymap-global-set "C-/"       #'comment-line)
+(keymap-global-set "C-_"       #'comment-line) ; Ctrl+/ often sends C-_ in terminals
+(keymap-global-set "M-f"       #'my/eclipse-format-buffer)
+(keymap-global-set "C-SPC"     #'completion-at-point)
+
+;; Search & Navigation
+(keymap-global-set "C-p"       #'my/search-lines-in-buffer)
+(keymap-global-set "C-f"       #'isearch-forward)
+(keymap-set isearch-mode-map "C-f" #'isearch-repeat-forward)
+(keymap-global-set "C-r"       #'query-replace) ; safer in terminal than C-h (Backspace)
+(keymap-global-set "M-h"       #'project-find-regexp)
+(keymap-global-set "C-l"       #'goto-line)
+(keymap-global-set "C-q"       #'my/goto-last-edit-location)
+(keymap-global-set "<f3>"      #'xref-find-definitions)
+(keymap-global-set "M-<left>"  #'xref-go-back)
+(keymap-global-set "M-<right>" #'xref-go-forward)
+
+;;; ----------------------------------------------------------------------------
+;;; 8. Package Management (MELPA Auto-Install) & vdiff (Git History Diffs)
+;;; ----------------------------------------------------------------------------
+
+(require 'package)
+(add-to-list 'package-archives '("melpa" . "https://melpa.org/packages/") t)
+(unless (bound-and-true-p package--initialized)
+  (package-initialize))
+
+(defvar my/required-packages '(vdiff)
+  "ELPA/MELPA packages installed automatically on new machines.")
+
+(defun my/ensure-packages ()
+  "Automatically install any missing packages listed in `my/required-packages'.
+Degrades gracefully without aborting startup if the machine is offline."
+  (interactive)
+  (let ((missing (cl-remove-if #'package-installed-p my/required-packages)))
+    (when missing
+      (condition-case err
+          (progn
+            (unless package-archive-contents
+              (message "Refreshing package archives (ELPA/MELPA)...")
+              (package-refresh-contents))
+            (dolist (pkg missing)
+              (message "Installing missing package: %s..." pkg)
+              (package-install pkg))
+            (message "All required packages installed."))
+        (error
+         (message "Auto-install failed (offline?): %s — retry later with M-x my/ensure-packages"
+                  (error-message-string err)))))))
+
+;; Auto-install missing packages on interactive startup
+(unless noninteractive
+  (my/ensure-packages))
+
+(defun my/vdiff-open-hydra (&rest _args)
+  "Automatically open the vdiff Hydra menu (n/p/o/c/s/r/Q) when vdiff starts."
+  (when (and (bound-and-true-p vdiff-mode)
+             (fboundp 'vdiff-hydra/body))
+    (vdiff-hydra/body)))
+
+(with-eval-after-load 'vdiff
+  (setq vdiff-diff-algorithm 'git-diff)
+  (keymap-set vdiff-mode-map "C-c" vdiff-mode-prefix-map)
+  (keymap-set vdiff-mode-map "<f8>" #'vdiff-hydra/body)
+  (advice-add 'vdiff-buffers :after #'my/vdiff-open-hydra))
+
+(defun my/git-pick-commit-for-file (repo-root relpath prompt)
+  "Show Git history for RELPATH as a live-filtered list and return the commit hash."
+  (let* ((default-directory repo-root)
+         (commits (process-lines "git" "log"
+                                 "--pretty=format:%h %ad  %s"
+                                 "--date=short"
+                                 "-n" "200"
+                                 "--" relpath)))
+    (unless commits
+      (user-error "No Git history found for %s" relpath))
+    (let* ((table (lambda (string pred action)
+                    (if (eq action 'metadata)
+                        '(metadata (display-sort-function . identity)
+                                   (cycle-sort-function . identity))
+                      (complete-with-action action commits string pred))))
+           (choice (completing-read prompt table nil t)))
+      (car (split-string choice " " t)))))
+
+(defun my/git-buffer-for-revision (repo-root relpath rev &optional allow-empty)
+  "Load RELPATH at Git revision REV into a read-only buffer."
+  (let* ((default-directory repo-root)
+         (buf-name (format "*git:%s:%s*" rev (file-name-nondirectory relpath)))
+         (buf (get-buffer-create buf-name)))
+    (with-current-buffer buf
+      (let ((inhibit-read-only t))
+        (erase-buffer)
+        (let ((exit-code (call-process "git" nil t nil "show" (concat rev ":" relpath))))
+          (unless (zerop exit-code)
+            (if allow-empty
+                (erase-buffer)
+              (kill-buffer buf)
+              (user-error "Could not load %s at revision %s from Git" relpath rev))))
+        (goto-char (point-min)))
+      (let ((buffer-file-name (expand-file-name relpath repo-root)))
+        (ignore-errors (set-auto-mode)))
+      (read-only-mode 1))
+    buf))
+
+(defun my/vdiff-git-history ()
+  "Compare the current file against a selected commit from Git history via vdiff."
+  (interactive)
+  (unless buffer-file-name
+    (user-error "Current buffer is not visiting a file"))
+  (let ((repo-root (locate-dominating-file buffer-file-name ".git")))
+    (unless repo-root
+      (user-error "File is not inside a Git repository"))
+    (let* ((relpath (file-relative-name (file-truename buffer-file-name)
+                                        (file-truename repo-root)))
+           (rev (my/git-pick-commit-for-file
+                 repo-root relpath "Commit to compare with current file: "))
+           (rev-buf (my/git-buffer-for-revision repo-root relpath rev))
+           (cur-buf (current-buffer)))
+      (require 'vdiff)
+      (vdiff-buffers rev-buf cur-buf nil
+                     (lambda (buf-a _buf-b)
+                       (when (buffer-live-p buf-a)
+                         (kill-buffer buf-a)))
+                     t nil))))
+
+(defun my/vdiff-git-commit ()
+  "Show changes of a selected Git commit for the current file (parent vs. commit)."
+  (interactive)
+  (unless buffer-file-name
+    (user-error "Current buffer is not visiting a file"))
+  (let ((repo-root (locate-dominating-file buffer-file-name ".git")))
+    (unless repo-root
+      (user-error "File is not inside a Git repository"))
+    (let* ((relpath (file-relative-name (file-truename buffer-file-name)
+                                        (file-truename repo-root)))
+           (rev (my/git-pick-commit-for-file
+                 repo-root relpath "Show commit changes (parent vs. commit): "))
+           (parent-buf (my/git-buffer-for-revision repo-root relpath (concat rev "~1") t))
+           (commit-buf (my/git-buffer-for-revision repo-root relpath rev)))
+      (require 'vdiff)
+      (vdiff-buffers parent-buf commit-buf nil nil t t))))
+
+(defun my/git-repo-root ()
+  "Return the Git repository root for the current buffer (file, Dired, etc.)."
+  (let* ((start-dir (cond
+                     ((and (derived-mode-p 'dired-mode)
+                           (fboundp 'dired-current-directory))
+                      (dired-current-directory))
+                     (buffer-file-name
+                      (file-name-directory buffer-file-name))
+                     (t default-directory)))
+         (repo-root (and start-dir (locate-dominating-file start-dir ".git"))))
+    (unless repo-root
+      (user-error "Current directory is not inside a Git repository"))
+    repo-root))
+
+(defun my/git-current-branch (repo-root)
+  "Return the current branch name (or HEAD when detached) in REPO-ROOT."
+  (let ((default-directory repo-root))
+    (with-temp-buffer
+      (if (zerop (call-process "git" nil '(t nil) nil
+                               "rev-parse" "--abbrev-ref" "HEAD"))
+          (string-trim (buffer-string))
+        "HEAD"))))
+
+(defun my/git-empty-buffer (repo-root relpath label)
+  "Create an empty read-only buffer (e.g., for newly added or deleted files)."
+  (let* ((buf-name (format "*git:%s:%s*" label (file-name-nondirectory relpath)))
+         (buf (get-buffer-create buf-name)))
+    (with-current-buffer buf
+      (let ((inhibit-read-only t))
+        (erase-buffer))
+      (let ((buffer-file-name (expand-file-name relpath repo-root)))
+        (ignore-errors (set-auto-mode)))
+      (read-only-mode 1))
+    buf))
+
+(defun my/git-status-entries (repo-root)
+  "Return all modified/untracked files in REPO-ROOT as a list of plists.
+Each entry contains :xy (2-char status), :path, and optional :orig-path."
+  (let ((default-directory repo-root))
+    (with-temp-buffer
+      (let ((exit-code (call-process "git" nil '(t nil) nil
+                                     "status" "--porcelain=v1" "-uall" "-z")))
+        (unless (zerop exit-code)
+          (user-error "git status failed in %s" repo-root))
+        (let ((tokens (split-string (buffer-string) "\0"))
+              (entries '()))
+          (while tokens
+            (let ((entry (pop tokens)))
+              (when (>= (length entry) 4)
+                (let* ((xy (substring entry 0 2))
+                       (x (aref xy 0))
+                       (y (aref xy 1))
+                       (path (substring entry 3))
+                       (orig-path (when (or (memq x '(?R ?C))
+                                            (memq y '(?R ?C)))
+                                    (pop tokens))))
+                  (push (list :xy xy :path path :orig-path orig-path)
+                        entries)))))
+          (nreverse entries))))))
+
+(defun my/vdiff-git-status ()
+  "Show `git status' as a live-filtered list and open a 2-way vdiff (HEAD vs. working tree)."
+  (interactive)
+  (let* ((repo-root (my/git-repo-root))
+         (entries (my/git-status-entries repo-root)))
+    (if (null entries)
+        (message "Git status: no changed files in %s."
+                 (abbreviate-file-name repo-root))
+      (let* ((candidates
+              (mapcar (lambda (entry)
+                        (let* ((xy (plist-get entry :xy))
+                               (path (plist-get entry :path))
+                               (orig-path (plist-get entry :orig-path))
+                               (label (if orig-path
+                                          (format "[%s]  %s -> %s" xy orig-path path)
+                                        (format "[%s]  %s" xy path))))
+                          (cons label entry)))
+                      entries))
+             (table (lambda (string pred action)
+                      (if (eq action 'metadata)
+                          '(metadata (display-sort-function . identity)
+                                     (cycle-sort-function . identity))
+                        (complete-with-action action candidates string pred))))
+             (prompt (format "Git status (%d changed): " (length entries)))
+             (choice (completing-read prompt table nil t))
+             (entry (cdr (assoc choice candidates)))
+             (path (plist-get entry :path))
+             (orig-path (plist-get entry :orig-path))
+             (abs-path (expand-file-name path repo-root)))
+        (when (file-directory-p abs-path)
+          (user-error "%s is a directory (e.g., submodule) and cannot be diffed directly" path))
+        (let* ((head-relpath (or orig-path path))
+               (head-buf (my/git-buffer-for-revision repo-root head-relpath "HEAD" t))
+               (exists (file-exists-p abs-path))
+               (work-buf (if exists
+                             (find-file-noselect abs-path)
+                           (my/git-empty-buffer repo-root path "deleted")))
+               (kill-work-buf (not exists)))
+          (require 'vdiff)
+          (vdiff-buffers head-buf work-buf nil
+                         (lambda (buf-a buf-b)
+                           (when (buffer-live-p buf-a)
+                             (kill-buffer buf-a))
+                           (when (and kill-work-buf (buffer-live-p buf-b))
+                             (kill-buffer buf-b)))
+                         t nil))))))
+
+(defun my/git-pick-branch-commit (repo-root)
+  "Show Git history of the current branch as a live-filtered list and return the commit hash."
+  (let* ((default-directory repo-root)
+         (branch (my/git-current-branch repo-root))
+         (commits
+          (with-temp-buffer
+            (let ((exit-code (call-process "git" nil '(t nil) nil
+                                           "log"
+                                           "--pretty=format:%h %ad  %s  (%an)"
+                                           "--date=short"
+                                           "-n" "300")))
+              (when (zerop exit-code)
+                (split-string (buffer-string) "\n" t))))))
+    (unless commits
+      (user-error "No commits found on current branch (%s)" branch))
+    (let* ((table (lambda (string pred action)
+                    (if (eq action 'metadata)
+                        '(metadata (display-sort-function . identity)
+                                   (cycle-sort-function . identity))
+                      (complete-with-action action commits string pred))))
+           (prompt (format "Git history [%s] (pick commit): " branch))
+           (choice (completing-read prompt table nil t)))
+      (car (split-string choice " " t)))))
+
+(defun my/git-commit-description (repo-root rev)
+  "Return metadata and full commit message for commit REV."
+  (let ((default-directory repo-root))
+    (with-temp-buffer
+      (let ((exit-code
+             (call-process "git" nil '(t nil) nil
+                           "show" "--no-patch"
+                           "--date=format:%Y-%m-%d %H:%M"
+                           "--format=Commit:  %H%nAuthor:  %an <%ae>%nDate:    %ad (%ar)%n%n%B"
+                           rev)))
+        (unless (zerop exit-code)
+          (user-error "Could not load commit details for %s" rev))
+        (string-trim-right (buffer-string))))))
+
+(defun my/git-commit-files (repo-root rev)
+  "Return the files changed in commit REV as a list of plists.
+Each entry contains :status (e.g., \"M\", \"A\", \"D\", \"R100\"), :path, and optional :orig-path."
+  (let ((default-directory repo-root))
+    (with-temp-buffer
+      (let ((exit-code
+             (call-process "git" nil '(t nil) nil
+                           "diff-tree" "--no-commit-id" "--name-status"
+                           "-r" "-M" "--root" "-m" "--first-parent" "-z" rev)))
+        (unless (zerop exit-code)
+          (user-error "Could not determine files changed in commit %s" rev))
+        (let ((tokens (split-string (buffer-string) "\0"))
+              (entries '()))
+          (while tokens
+            (let ((status (pop tokens)))
+              (when (> (length status) 0)
+                (let ((code (aref status 0)))
+                  (if (memq code '(?R ?C))
+                      (let ((orig-path (pop tokens))
+                            (new-path (pop tokens)))
+                        (when new-path
+                          (push (list :status status :path new-path :orig-path orig-path)
+                                entries)))
+                    (let ((path (pop tokens)))
+                      (when path
+                        (push (list :status status :path path :orig-path nil)
+                              entries))))))))
+          (nreverse entries))))))
+
+(defun my/vdiff-open-commit-file (repo-root rev entry)
+  "Open a 2-way vdiff for ENTRY in commit REV (parent vs. commit)."
+  (let* ((status (plist-get entry :status))
+         (code (and (> (length status) 0) (aref status 0)))
+         (path (plist-get entry :path))
+         (orig-path (plist-get entry :orig-path))
+         (parent-relpath (or orig-path path))
+         (parent-buf (if (eq code ?A)
+                         (my/git-empty-buffer repo-root path "new")
+                       (my/git-buffer-for-revision
+                        repo-root parent-relpath (concat rev "~1") t)))
+         (commit-buf (if (eq code ?D)
+                         (my/git-empty-buffer repo-root path "deleted")
+                       (my/git-buffer-for-revision
+                        repo-root path rev t))))
+    (require 'vdiff)
+    (vdiff-buffers parent-buf commit-buf nil nil t t)))
+
+(defvar-local my/git-commit-view--repo-root nil)
+(defvar-local my/git-commit-view--rev nil)
+(defvar-local my/git-commit-view--files nil)
+
+(defun my/git-commit-view-vdiff-at-point ()
+  "Open a 2-way vdiff for the file on the current line."
+  (interactive)
+  (let ((entry (get-text-property (line-beginning-position) 'my-git-commit-file)))
+    (unless entry
+      (user-error "No file on this line (use n/p or arrow keys to move to a file)"))
+    (my/vdiff-open-commit-file my/git-commit-view--repo-root
+                               my/git-commit-view--rev
+                               entry)))
+
+(defun my/git-commit-view-vdiff-mouse (event)
+  "Open a 2-way vdiff for the clicked file."
+  (interactive "e")
+  (mouse-set-point event)
+  (when (get-text-property (line-beginning-position) 'my-git-commit-file)
+    (my/git-commit-view-vdiff-at-point)))
+
+(defun my/git-commit-view-next-file ()
+  "Move to the next changed file in the commit view."
+  (interactive)
+  (let ((orig (point))
+        (found nil))
+    (forward-line 1)
+    (while (and (not (eobp)) (not found))
+      (if (get-text-property (line-beginning-position) 'my-git-commit-file)
+          (setq found (line-beginning-position))
+        (forward-line 1)))
+    (if found
+        (goto-char found)
+      (goto-char orig)
+      (message "Reached last file."))))
+
+(defun my/git-commit-view-prev-file ()
+  "Move to the previous changed file in the commit view."
+  (interactive)
+  (let ((orig (point))
+        (found nil))
+    (beginning-of-line)
+    (while (and (> (point) (point-min)) (not found))
+      (forward-line -1)
+      (when (get-text-property (line-beginning-position) 'my-git-commit-file)
+        (setq found (line-beginning-position))))
+    (if found
+        (goto-char found)
+      (goto-char orig)
+      (message "Reached first file."))))
+
+(defun my/git-commit-view-pick-file ()
+  "Pick a file from this commit via live-filter completion for 2-way vdiff."
+  (interactive)
+  (unless my/git-commit-view--files
+    (user-error "No files in this commit"))
+  (let* ((candidates
+          (mapcar (lambda (entry)
+                    (let* ((status (plist-get entry :status))
+                           (code (substring status 0 1))
+                           (path (plist-get entry :path))
+                           (orig-path (plist-get entry :orig-path))
+                           (label (if orig-path
+                                      (format "[%s]  %s -> %s" code orig-path path)
+                                    (format "[%s]  %s" code path))))
+                      (cons label entry)))
+                  my/git-commit-view--files))
+         (table (lambda (string pred action)
+                  (if (eq action 'metadata)
+                      '(metadata (display-sort-function . identity)
+                                 (cycle-sort-function . identity))
+                    (complete-with-action action candidates string pred))))
+         (prompt (format "File in commit %s (%d): "
+                         my/git-commit-view--rev
+                         (length my/git-commit-view--files)))
+         (choice (completing-read prompt table nil t))
+         (entry (cdr (assoc choice candidates))))
+    (my/vdiff-open-commit-file my/git-commit-view--repo-root
+                               my/git-commit-view--rev
+                               entry)))
+
+(defvar-keymap my/git-commit-view-mode-map
+  :parent special-mode-map
+  "RET"       #'my/git-commit-view-vdiff-at-point
+  "<mouse-1>" #'my/git-commit-view-vdiff-mouse
+  "n"         #'my/git-commit-view-next-file
+  "p"         #'my/git-commit-view-prev-file
+  "f"         #'my/git-commit-view-pick-file
+  "c"         #'my/vdiff-git-branch-history)
+
+(define-derived-mode my/git-commit-view-mode special-mode "Git-Commit"
+  "Major mode for viewing commit details and changed files with 2-way vdiff."
+  (setq-local truncate-lines nil)
+  (setq-local header-line-format
+              (concat " "
+                      (propertize "Enter/Click" 'face 'bold) ": vdiff │ "
+                      (propertize "n/p" 'face 'bold) ": File │ "
+                      (propertize "f" 'face 'bold) ": Filter │ "
+                      (propertize "c" 'face 'bold) ": Commits │ "
+                      (propertize "q" 'face 'bold) ": Close")))
+
+(defun my/git-show-commit-view (repo-root rev)
+  "Open a buffer displaying commit metadata and all changed files for REV."
+  (let* ((branch (my/git-current-branch repo-root))
+         (desc (my/git-commit-description repo-root rev))
+         (files (my/git-commit-files repo-root rev))
+         (buf-name (format "*git-commit:%s*" rev))
+         (buf (get-buffer-create buf-name))
+         (first-file-pos nil))
+    (with-current-buffer buf
+      (my/git-commit-view-mode)
+      (setq default-directory repo-root
+            my/git-commit-view--repo-root repo-root
+            my/git-commit-view--rev rev
+            my/git-commit-view--files files)
+      (let ((inhibit-read-only t))
+        (erase-buffer)
+        (insert (propertize (format "Branch:  %s\n" branch) 'face 'bold))
+        (insert desc "\n\n")
+        (insert (propertize (format "Changed files (%d)\n" (length files))
+                            'face 'bold))
+        (insert (make-string 78 ?─) "\n")
+        (if (null files)
+            (insert "  (No file changes in this commit)\n")
+          (dolist (entry files)
+            (let* ((start (point))
+                   (status (plist-get entry :status))
+                   (code (substring status 0 1))
+                   (path (plist-get entry :path))
+                   (orig-path (plist-get entry :orig-path))
+                   (badge-face (pcase code
+                                 ("A" 'success)
+                                 ("D" 'error)
+                                 ("R" 'font-lock-keyword-face)
+                                 ("C" 'font-lock-keyword-face)
+                                 (_   'warning)))
+                   (text (if orig-path
+                             (format "%s -> %s" orig-path path)
+                           path)))
+              (unless first-file-pos
+                (setq first-file-pos start))
+              (insert "  "
+                      (propertize (format "[%s]" code) 'face badge-face)
+                      "  "
+                      text
+                      "\n")
+              (add-text-properties
+               start (1- (point))
+               (list 'my-git-commit-file entry
+                     'mouse-face 'highlight
+                     'help-echo "Enter or click: 2-way vdiff (parent vs. commit)"))))))
+      (goto-char (or first-file-pos (point-min))))
+    (switch-to-buffer buf)))
+
+(defun my/vdiff-git-branch-history ()
+  "Browse current branch commits -> commit details & files -> 2-way vdiff."
+  (interactive)
+  (let* ((repo-root (my/git-repo-root))
+         (rev (my/git-pick-branch-commit repo-root)))
+    (my/git-show-commit-view repo-root rev)))
+
+;;; ----------------------------------------------------------------------------
+;;; 9. Command Palette (Alt+m -> my/commands)
+;;; ----------------------------------------------------------------------------
+
+(defvar my/command-list
+  '(;; Git & vdiff (centralized under Alt+m so no extra global shortcuts are needed)
+    ("Git (Repo): Changed files (status) -> HEAD vs. working tree" . my/vdiff-git-status)
+    ("Git (Branch): All commits -> details & files -> diff"        . my/vdiff-git-branch-history)
+    ("Git (File): Pick commit -> historical vs. current file"      . my/vdiff-git-history)
+    ("Git (File): Pick commit -> changes of that commit"           . my/vdiff-git-commit)
+    ("vdiff: Compare two files"                                    . vdiff-files)
+    ("vdiff: Compare two open buffers"                             . vdiff-buffers)
+    ;; Terminal
+    ("Terminal: Open terminal (vterm / ansi-term)"                 . my/open-terminal)
+    ("Terminal: Open ansi-term"                                    . my/open-ansi-term)
+    ;; Files & Explorer
+    ("Files: Toggle file explorer sidebar"                         . my/toggle-file-explorer)
+    ("Files: Find resource in project/directory"                   . my/eclipse-open-resource)
+    ("Files: Save all modified buffers"                            . save-some-buffers)
+    ;; Search & Navigation
+    ("Search: Filter all lines in current buffer"                  . my/search-lines-in-buffer)
+    ("Search: Search across project (grep)"                        . project-find-regexp)
+    ("Search: Search & replace in current file"                    . query-replace)
+    ("Navigation: Jump to last edit location"                      . my/goto-last-edit-location)
+    ("Navigation: Go to definition"                                . xref-find-definitions)
+    ("Navigation: Go to line number"                               . goto-line)
+    ;; Editor
+    ("Editor: Format / indent entire buffer"                       . my/eclipse-format-buffer)
+    ("Editor: Duplicate current line"                              . my/duplicate-line)
+    ("Editor: Toggle comment on line/region"                       . comment-line)
+    ;; Packages
+    ("Packages: Install missing MELPA packages"                    . my/ensure-packages))
+  "Commands exposed in `my/commands' (Alt+m).")
+
+(defun my/format-shortcut (cmd)
+  "Return a human-readable global shortcut string for CMD, or nil if unbound."
+  (let ((keys (where-is-internal cmd (current-global-map) t)))
+    (when keys
+      (let ((desc (key-description keys)))
+        (setq desc (replace-regexp-in-string "C-" "Ctrl+" desc t t))
+        (setq desc (replace-regexp-in-string "M-" "Alt+" desc t t))
+        (setq desc (replace-regexp-in-string "<f\\([0-9]+\\)>" "F\\1" desc))
+        desc))))
+
+(defun my/commands ()
+  "Open a live-filtered palette of all tools and commands configured in init.el."
+  (interactive)
+  (let* ((candidates
+          (mapcar (lambda (item)
+                    (let* ((label (car item))
+                           (cmd (cdr item))
+                           (shortcut (my/format-shortcut cmd))
+                           (display (if shortcut
+                                        (format "%-58s [%s]" label shortcut)
+                                      label)))
+                      (cons display cmd)))
+                  my/command-list))
+         (table (lambda (string pred action)
+                  (if (eq action 'metadata)
+                      '(metadata (display-sort-function . identity)
+                                 (cycle-sort-function . identity))
+                    (complete-with-action action candidates string pred))))
+         (choice (completing-read "Run command (init.el): " table nil t))
+         (cmd (cdr (assoc choice candidates))))
+    (when cmd
+      (when (and (memq cmd '(vdiff-files vdiff-buffers))
+                 (not (fboundp cmd)))
+        (require 'vdiff))
+      (call-interactively cmd))))
+
+(keymap-global-set "M-m" #'my/commands)
+
+;;; ----------------------------------------------------------------------------
+;;; 10. Machine-Local Overrides (~/.emacs.d/local.el, outside Git)
+;;; ----------------------------------------------------------------------------
+
+(let ((local-config (expand-file-name "local.el" user-emacs-directory)))
+  (when (file-exists-p local-config)
+    (load local-config nil 'nomessage)))
+
+;;; init.el ends here
