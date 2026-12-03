@@ -190,7 +190,8 @@
 ;; Keep backup and auto-save files out of project directories
 (let ((backup-dir (expand-file-name "backups/" user-emacs-directory)))
   (make-directory backup-dir t)
-  (setq backup-directory-alist `(("." . ,backup-dir))
+  (setq make-backup-files nil
+        backup-directory-alist `(("." . ,backup-dir))
         auto-save-file-name-transforms `((".*" ,backup-dir t))
         create-lockfiles nil))
 

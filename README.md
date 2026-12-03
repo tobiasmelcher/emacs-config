@@ -25,6 +25,7 @@ A self-contained, Eclipse-style GNU Emacs configuration designed to work identic
 - **No toolbar** in either graphical or terminal Emacs.
 - **Maximized startup** for graphical Emacs frames.
 - **Clean separation of config vs. runtime state** — this repo stays in `~/git/emacs-config`, while Emacs runtime files (`elpa/`, `backups/`, `recentf`, `places`, `custom.el`, `local.el`) stay safely in `~/.emacs.d`.
+- **No tilde backup files** — saving files does not create `filename~` backups (`make-backup-files` is disabled). Crash-recovery auto-saves remain enabled and are redirected to `~/.emacs.d/backups/`; lock files are disabled. Restart Emacs after updating to apply this setting. Existing backup files are not deleted.
 
 ---
 
