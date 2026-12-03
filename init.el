@@ -82,6 +82,7 @@
 ;;;   Alt+m             Choose "Terminal: Open terminal (vterm)"
 ;;;
 ;;;   Using Emacs shortcuts inside vterm (libvterm):
+;;;     Alt+m           Open the command palette directly from vterm.
 ;;;     ESC             Sent straight to the terminal program (e.g., close agy popups),
 ;;;                     even in terminal Emacs (`-nw'), without opening a prefix menu.
 ;;;     Ctrl+v / Cmd+v  Smart paste: pastes text via `vterm-yank', or forwards Ctrl+v
@@ -224,10 +225,12 @@
         (unless (member expanded (split-string (or (getenv "PATH") "") path-separator t))
           (setenv "PATH" (concat expanded path-separator (or (getenv "PATH") ""))))))))
 
+(when (fboundp 'tool-bar-mode)
+  (tool-bar-mode -1))
+
 ;; GUI optimizations (macOS / Linux desktop)
 (when (display-graphic-p)
-  (when (fboundp 'tool-bar-mode)
-    (tool-bar-mode -1))
+  (add-to-list 'default-frame-alist '(fullscreen . maximized))
   (when (fboundp 'pixel-scroll-precision-mode)
     (pixel-scroll-precision-mode 1)))
 
@@ -268,6 +271,40 @@
       hscroll-step 1
       hscroll-margin 3)
 
+(defcustom my/macos-trackpad-scroll-factor 0.4
+  "Scale macOS precision scrolling; 1.0 is native speed, 0.4 is slower."
+  :type 'float
+  :group 'mouse)
+
+(defvar my/macos-scroll-remainder 0.0
+  "Fractional vertical pixels carried between precision-scroll events.")
+
+(defun my/macos-scale-scroll-event (arguments)
+  "Return ARGUMENTS with the vertical pixel delta scaled on macOS."
+  (let* ((event (car arguments))
+         (delta (nth 4 event)))
+    (if (and (eq system-type 'darwin)
+             (display-graphic-p)
+             (consp delta)
+             (numberp (cdr delta)))
+        (let* ((scaled-event (copy-sequence event))
+               (scaled-delta (+ my/macos-scroll-remainder
+                                (* my/macos-trackpad-scroll-factor (cdr delta))))
+               (pixel-delta (round scaled-delta)))
+          (setq my/macos-scroll-remainder (- scaled-delta pixel-delta))
+          (setf (nth 4 scaled-event)
+                (cons (car delta)
+                      pixel-delta))
+          (cons scaled-event (cdr arguments)))
+      arguments)))
+
+(when (eq system-type 'darwin)
+  (setq mouse-wheel-scroll-amount '(1 ((shift) . 1))
+        mouse-wheel-progressive-speed nil)
+  (with-eval-after-load 'pixel-scroll
+    (advice-add 'pixel-scroll-precision :filter-args
+                #'my/macos-scale-scroll-event)))
+
 ;; Calm touchpad / mouse wheel scrolling in terminal (3 lines per step, no acceleration)
 (unless (display-graphic-p)
   (setq mouse-wheel-scroll-amount '(3 ((shift) . 1))
@@ -278,10 +315,13 @@
 ;;; 4. Eclipse-style Appearance & Editor Comfort
 ;;; ----------------------------------------------------------------------------
 
-;; High-contrast dark theme.
-;; For a light theme, replace 'modus-vivendi with 'modus-operandi
-;; (or override it in ~/.emacs.d/local.el).
-(load-theme 'modus-vivendi t)
+(load-theme (if (and (eq system-type 'darwin) (display-graphic-p))
+                'modus-operandi
+              'modus-vivendi)
+            t)
+
+(when (and (eq system-type 'darwin) (display-graphic-p))
+  (set-face-attribute 'default nil :font "JetBrains Mono Medium" :height 120))
 
 ;; Menu bar (F10, mouse, or macOS menu bar) & clickable file tabs on top
 (menu-bar-mode 1)
@@ -450,7 +490,8 @@ with depth and count limits. Pass prefix arg C-u Alt+o to pick the root dir."
 (defun my/open-terminal ()
   "Start `vterm' (`emacs-libvterm') using the system default shell."
   (interactive)
-  (unless (or (fboundp 'vterm) (locate-library "vterm"))
+  (when (and my/auto-install-packages
+             (not (or (fboundp 'vterm) (locate-library "vterm"))))
     (my/ensure-packages))
   (unless (or (fboundp 'vterm) (locate-library "vterm"))
     (user-error
@@ -659,6 +700,77 @@ files), and passive `*...*' system buffers last."
       vterm-timer-delay 0.01
       vterm-shell (my/default-shell))
 
+(defcustom my/vterm-readable-colors t
+  "Darken low-contrast terminal text on light graphical backgrounds.
+Default colors and the background follow the editor theme.  This also
+handles explicit 256-color and true-color text; dark backgrounds and
+inverse-video cells are left unchanged."
+  :type 'boolean
+  :group 'vterm)
+
+(defvar-local my/vterm-color-cache nil)
+
+(defun my/color-luminance (rgb)
+  "Return the relative luminance of normalized RGB components."
+  (apply #'+
+         (cl-mapcar (lambda (component weight)
+                      (* weight (if (<= component 0.04045)
+                                    (/ component 12.92)
+                                  (expt (/ (+ component 0.055) 1.055) 2.4))))
+                    rgb '(0.2126 0.7152 0.0722))))
+
+(defun my/vterm-readable-foreground (foreground background)
+  "Return FOREGROUND darkened if necessary for a light BACKGROUND."
+  (require 'color)
+  (unless my/vterm-color-cache
+    (setq my/vterm-color-cache (make-hash-table :test #'equal)))
+  (let* ((key (cons foreground background))
+         (cached (gethash key my/vterm-color-cache)))
+    (or cached
+        (let* ((rgb (color-name-to-rgb foreground))
+               (background-rgb (color-name-to-rgb background))
+               (background-luminance (and background-rgb
+                                         (my/color-luminance background-rgb)))
+               (result foreground))
+          (when (and rgb background-luminance (> background-luminance 0.5))
+            (while (< (/ (+ background-luminance 0.05)
+                         (+ (my/color-luminance rgb) 0.05))
+                      4.5)
+              (setq rgb (mapcar (lambda (component) (* component 0.9)) rgb)
+                    result (apply #'color-rgb-to-hex (append rgb '(2))))))
+          (puthash key result my/vterm-color-cache)))))
+
+(defun my/vterm-readable-content (content)
+  "Adjust low-contrast foreground faces in vterm's inserted CONTENT."
+  (if (not (and my/vterm-readable-colors (display-graphic-p)
+                (derived-mode-p 'vterm-mode)))
+      content
+    (mapcar
+     (lambda (text)
+       (if (not (stringp text))
+           text
+         (let ((result text))
+           (dolist (property '(font-lock-face face))
+             (let ((position 0))
+               (while (< position (length text))
+                 (let* ((end (next-single-property-change position property text (length text)))
+                        (face (get-text-property position property text))
+                        (foreground (plist-get face :foreground))
+                        (background (or (plist-get face :background)
+                                        (face-background 'default nil t))))
+                   (when (and (stringp foreground) (stringp background)
+                              (not (plist-get face :inverse-video)))
+                     (let ((readable (my/vterm-readable-foreground foreground background)))
+                       (unless (equal readable foreground)
+                         (when (eq result text)
+                           (setq result (copy-sequence text)))
+                         (put-text-property position end property
+                                            (plist-put (copy-sequence face) :foreground readable)
+                                            result))))
+                   (setq position end)))))
+           result)))
+     content)))
+
 ;; Disable line numbers, line highlight, and scroll margin inside vterm
 ;; buffers so full-screen TUI applications (e.g., agy) render cleanly.
 ;; Also intercept GUI drag-and-drop so dropped files/images insert their path.
@@ -670,7 +782,9 @@ files), and passive `*...*' system buffers last."
       'private)))
 
 (defun my/setup-vterm-buffer ()
-  "Disable editor visual overlays and configure file drop inside `vterm' buffers."
+  "Configure terminal font, editor overlays, and file drop in `vterm' buffers."
+  (when (and (eq system-type 'darwin) (display-graphic-p))
+    (buffer-face-set '(:family "Menlo")))
   (display-line-numbers-mode -1)
   (setq-local global-hl-line-mode nil)
   (setq-local scroll-margin 0)
@@ -706,12 +820,22 @@ files), and passive `*...*' system buffers last."
                (not (string-match-p "^text/plain" types)))))))
    (t nil)))
 
-(defun my/vterm-smart-paste ()
+(defun my/vterm-smart-paste (&optional arg)
   "Paste into `vterm': forward Ctrl+v for clipboard images, else `vterm-yank' text."
-  (interactive)
+  (interactive "P")
   (if (my/clipboard-has-image-p)
       (vterm-send-key "v" nil nil t)
-    (vterm-yank)))
+    (vterm-yank arg)))
+
+(defun my/cua-paste-in-vterm (original &rest args)
+  "Route CUA paste to the terminal without inserting into its read-only buffer."
+  (if (and (derived-mode-p 'vterm-mode)
+           (not (bound-and-true-p vterm-copy-mode)))
+      (apply #'my/vterm-smart-paste args)
+    (apply original args)))
+
+(with-eval-after-load 'cua-base
+  (advice-add 'cua-paste :around #'my/cua-paste-in-vterm))
 
 (defun my/vterm-paste-clipboard-image-path ()
   "Save the current clipboard image to a temporary PNG and insert its path into `vterm'."
@@ -783,6 +907,8 @@ files), and passive `*...*' system buffers last."
 
 ;; Allow direct buffer, tab, close, paste, and explorer shortcuts from inside vterm:
 (with-eval-after-load 'vterm
+  (advice-add 'vterm--insert :filter-args #'my/vterm-readable-content)
+  (add-to-list 'vterm-keymap-exceptions "M-m")
   (add-to-list 'vterm-keymap-exceptions "C-e")
   (add-to-list 'vterm-keymap-exceptions "C-w")
   (keymap-set vterm-mode-map "<escape>" #'vterm-send-escape)
@@ -790,6 +916,8 @@ files), and passive `*...*' system buffers last."
   (keymap-set vterm-mode-map "<remap> <yank>" #'my/vterm-smart-paste)
   (when (eq system-type 'darwin)
     (keymap-set vterm-mode-map "s-v" #'my/vterm-smart-paste))
+  (keymap-set vterm-mode-map "M-m" #'my/commands)
+  (keymap-set vterm-copy-mode-map "M-m" #'my/commands)
   (keymap-set vterm-mode-map "C-e" #'my/switch-buffer-or-recent)
   (keymap-set vterm-copy-mode-map "C-e" #'my/switch-buffer-or-recent)
   (keymap-set vterm-mode-map "C-w" #'kill-current-buffer)
@@ -850,6 +978,11 @@ files), and passive `*...*' system buffers last."
 (defvar my/required-packages '(vdiff vterm)
   "ELPA/MELPA packages installed automatically on new machines.")
 
+(defcustom my/auto-install-packages t
+  "Whether to install missing packages automatically at startup or when opening vterm."
+  :type 'boolean
+  :group 'package)
+
 (defun my/ensure-packages ()
   "Automatically install any missing packages listed in `my/required-packages'.
 Degrades gracefully without aborting startup if the machine is offline."
@@ -874,7 +1007,7 @@ Degrades gracefully without aborting startup if the machine is offline."
                   (error-message-string err)))))))
 
 ;; Auto-install missing packages on interactive startup
-(unless noninteractive
+(when (and my/auto-install-packages (not noninteractive))
   (my/ensure-packages))
 
 (defun my/vdiff-open-hydra (&rest _args)
@@ -965,9 +1098,35 @@ Degrades gracefully without aborting startup if the machine is offline."
       (require 'vdiff)
       (vdiff-buffers parent-buf commit-buf nil nil t t))))
 
+(defun my/vterm-working-directory ()
+  "Return the live terminal process directory, or its tracked directory."
+  (let* ((process (get-buffer-process (current-buffer)))
+         (pid (and process (process-live-p process) (process-id process)))
+         (directory
+          (and pid (not (file-remote-p default-directory))
+               (ignore-errors
+                 (cond
+                  ((eq system-type 'gnu/linux)
+                   (file-symlink-p (format "/proc/%d/cwd" pid)))
+                  ((eq system-type 'darwin)
+                   (with-temp-buffer
+                     (when (zerop (call-process "lsof" nil t nil
+                                               "-a" "-p" (number-to-string pid)
+                                               "-d" "cwd" "-Fn"))
+                       (goto-char (point-min))
+                       (when (re-search-forward "^n\\(.+\\)$" nil t)
+                         (match-string-no-properties 1))))))))))
+    (or (and directory (file-directory-p directory)
+             (file-name-as-directory directory))
+        (and (fboundp 'vterm--get-pwd)
+             (ignore-errors (vterm--get-pwd)))
+        default-directory)))
+
 (defun my/git-repo-root ()
   "Return the Git repository root for the current buffer (file, Dired, etc.)."
   (let* ((start-dir (cond
+                     ((derived-mode-p 'vterm-mode)
+                      (my/vterm-working-directory))
                      ((and (derived-mode-p 'dired-mode)
                            (fboundp 'dired-current-directory))
                       (dired-current-directory))
