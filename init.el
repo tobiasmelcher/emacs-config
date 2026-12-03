@@ -54,7 +54,7 @@
 ;;;   Ctrl+l            Go to line number
 ;;;   Ctrl+q            Jump to last edit location (across buffers, like Eclipse
 ;;;                     Last Edit Location; repeat to step through older edits)
-;;;   F3                Go to definition (Eclipse Open Declaration)
+;;;   F3                Open the file at point, otherwise go to definition
 ;;;   Alt+Left          Navigate back
 ;;;   Alt+Right         Navigate forward
 ;;;
@@ -83,6 +83,8 @@
 ;;;
 ;;;   Using Emacs shortcuts inside vterm (libvterm):
 ;;;     Alt+m           Open the command palette directly from vterm.
+;;;     F7              Toggle browsing/copy mode; navigate output with arrows/mouse.
+;;;     F3              Open the file at point, relative to the terminal directory.
 ;;;     ESC             Sent straight to the terminal program (e.g., close agy popups),
 ;;;                     even in terminal Emacs (`-nw'), without opening a prefix menu.
 ;;;     Ctrl+v / Cmd+v  Smart paste: pastes text via `vterm-yank', or forwards Ctrl+v
@@ -362,6 +364,36 @@
 ;;; ----------------------------------------------------------------------------
 ;;; 5. Helper Functions for Eclipse Workflows & Terminal
 ;;; ----------------------------------------------------------------------------
+
+(defun my/file-at-point ()
+  "Return the existing file at point, using vterm's directory when applicable."
+  (require 'ffap)
+  (let* ((default-directory
+          (if (derived-mode-p 'vterm-mode)
+              (or (and (bound-and-true-p vterm-copy-mode)
+                       (fboundp 'vterm--get-pwd)
+                       (ignore-errors (vterm--get-pwd)))
+                  (my/vterm-working-directory))
+            default-directory))
+         (file (ffap-file-at-point)))
+    (when file
+      (expand-file-name file))))
+
+(defun my/find-file-at-point ()
+  "Open the existing file named at point."
+  (interactive)
+  (let ((file (my/file-at-point)))
+    (unless file
+      (user-error "No existing file at point"))
+    (find-file file)))
+
+(defun my/open-file-or-definition ()
+  "Open the existing file at point, or go to the symbol's definition."
+  (interactive)
+  (let ((file (my/file-at-point)))
+    (if file
+        (find-file file)
+      (call-interactively #'xref-find-definitions))))
 
 (defun my/eclipse-delete-line ()
   "Delete the entire current line (like Ctrl+D in Eclipse)."
@@ -923,6 +955,10 @@ inverse-video cells are left unchanged."
   (keymap-set vterm-mode-map "C-w" #'kill-current-buffer)
   (keymap-set vterm-copy-mode-map "C-w" #'kill-current-buffer)
   (keymap-set vterm-mode-map "<f2>" #'my/toggle-file-explorer)
+  (keymap-set vterm-mode-map "<f3>" #'my/open-file-or-definition)
+  (keymap-set vterm-copy-mode-map "<f3>" #'my/open-file-or-definition)
+  (keymap-set vterm-mode-map "<f7>" #'vterm-copy-mode)
+  (keymap-set vterm-copy-mode-map "<f7>" #'vterm-copy-mode)
   (keymap-set vterm-mode-map "<f5>" #'tab-line-switch-to-prev-tab)
   (keymap-set vterm-mode-map "<f6>" #'tab-line-switch-to-next-tab))
 
@@ -962,7 +998,7 @@ inverse-video cells are left unchanged."
 (keymap-global-set "M-h"       #'project-find-regexp)
 (keymap-global-set "C-l"       #'goto-line)
 (keymap-global-set "C-q"       #'my/goto-last-edit-location)
-(keymap-global-set "<f3>"      #'xref-find-definitions)
+(keymap-global-set "<f3>"      #'my/open-file-or-definition)
 (keymap-global-set "M-<left>"  #'xref-go-back)
 (keymap-global-set "M-<right>" #'xref-go-forward)
 
@@ -1777,16 +1813,19 @@ Pass prefix arg C-u (CHOOSE-TARGET) to always open the target picker."
     ("vdiff: Compare two open buffers"                             . vdiff-buffers)
     ;; Terminal
     ("Terminal: Open terminal (vterm)"                             . my/open-terminal)
+    ("Terminal: Toggle output browsing/copy mode (vterm)"          . vterm-copy-mode)
     ("Terminal: Paste clipboard image as temp file path (vterm)"   . my/vterm-paste-clipboard-image-path)
     ;; Files & Explorer
     ("Files: Toggle file explorer sidebar"                         . my/toggle-file-explorer)
     ("Files: Find resource in project/directory"                   . my/eclipse-open-resource)
+    ("Files: Open file at point"                                   . my/find-file-at-point)
     ("Files: Save all modified buffers"                            . save-some-buffers)
     ;; Search & Navigation
     ("Search: Filter all lines in current buffer"                  . my/search-lines-in-buffer)
     ("Search: Search across project (grep)"                        . project-find-regexp)
     ("Search: Search & replace in current file"                    . query-replace)
     ("Navigation: Jump to last edit location"                      . my/goto-last-edit-location)
+    ("Navigation: Open file or go to definition"                   . my/open-file-or-definition)
     ("Navigation: Go to definition"                                . xref-find-definitions)
     ("Navigation: Go to line number"                               . goto-line)
     ;; Editor

@@ -129,6 +129,58 @@ even without shell integration updating Emacs's `default-directory` after `cd`.
 If the process directory cannot be read, the command falls back to vterm's
 tracked directory and then the buffer's `default-directory`.
 
+## Opening Files and Browsing Terminal Output
+
+**F3** opens the existing file named under the cursor without a file-picker
+prompt; otherwise, it runs **Go to definition** for the symbol at point.
+In editor buffers, relative paths use the buffer's directory. In
+`vterm`, they use the terminal's working directory; browsing/copy mode prefers
+the directory recorded for the output line when shell integration provides it.
+Missing files are not created. Go to definition also remains available directly
+through `Alt+m` → **Navigation: Go to definition**.
+
+In `vterm`, press **F7** to enter browsing/copy mode. Use arrow keys, Page Up/
+Page Down, or click to place the cursor on a filename, then press **F3** to open
+it in Emacs. Terminal display updates pause while browsing, so the cursor stays
+where you place it. Return to the terminal buffer and press **F7** again to
+resume normal terminal input and display updates. Outside browsing mode, arrow
+keys still go to the shell or running TUI as usual.
+
+## Launching Applications from Dired
+
+Dired opens files in Emacs and browses directories with **Enter**; it does not
+launch applications like Finder or a desktop file manager. **Space** moves down
+in standard Dired. On macOS, `.app` bundles are directories, so Enter on
+`Eclipse.app` browses the bundle's contents instead of starting Eclipse.
+
+To launch Eclipse on macOS:
+
+1. Focus the Dired pane and place the cursor on `Eclipse.app`.
+2. Press **`&`** (`Shift+7` on a German keyboard) to run an asynchronous shell
+   command (`dired-do-async-shell-command`).
+3. Replace the suggested command with `open` and press **Enter**.
+
+Dired appends the selected filename, effectively running `open Eclipse.app`.
+If files are marked, the command uses those files instead; unmark them first
+with **`U`** when you only want to launch the application under the cursor.
+
+The Dired **`&`** workflow is the same on other platforms, but the command is not:
+
+| Platform | Command at the Dired `&` prompt | Purpose |
+|---|---|---|
+| macOS | `open` | Launch a selected `.app`, or open a file in its associated application. |
+| Linux desktop | `xdg-open` | Open a selected document or directory in its associated application; requires a graphical desktop session. |
+| Windows with `cmd.exe` as Emacs's shell | `cmd /c start ""` | Launch a selected `.exe`, or open a file in its associated application; the empty quotes supply the window title. |
+
+On Linux, Eclipse normally provides an executable named `eclipse`, not a
+macOS `.app` bundle. Place the cursor on that executable and enter `?` at the
+Dired **`&`** prompt: Dired substitutes the selected filename into the command
+and executes it. The file must have execute permission. `xdg-open` is not a
+general-purpose executable launcher. Windows commands depend on the shell
+configured in Emacs; the `cmd.exe` example is not PowerShell syntax. These are
+standard Dired instructions, not a claim that this configuration's `vterm`
+integration supports native Windows.
+
 ---
 
 ## Syncing Across Machines
@@ -192,7 +244,8 @@ Example `~/.emacs.d/local.el` for macOS GUI:
 | | `Alt+h` | Search across project (`project-find-regexp`) |
 | | `Ctrl+l` | Go to line number |
 | | `Ctrl+q` | Jump to last edit location across buffers (repeat for older edits) |
-| | `F3` | Go to definition (`xref-find-definitions`) |
+| | `F3` | Open existing file at point; otherwise go to definition |
+| **Terminal** | `F7` | Toggle vterm output browsing/copy mode; arrows/mouse navigate output |
 | | `Alt+Left` / `Alt+Right` | Navigate back / forward |
 | **vdiff** | `n` / `p` | Next / previous hunk |
 | | `o` / `O` / `c` / `C` | Open / close folds |
