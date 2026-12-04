@@ -18,7 +18,7 @@ A self-contained, Eclipse-style GNU Emacs configuration designed to work identic
 - **Embedded terminal (`vterm` / `libvterm`)** — full C-backed terminal emulator for smooth TUI apps like `agy` and `codex`, with bare `ESC` forwarded straight to the terminal (even in `emacs -nw`), smart `Ctrl+v`/`Cmd+v` paste (text via `vterm-yank` or native image paste on macOS), drag-and-drop file path insertion, plus `Ctrl+e` buffer switching, `Ctrl+w` buffer closing, `F5`/`F6` tab switching, and `F2` explorer toggle working directly inside `vterm`.
 - **Performance tuned** — adaptive GC (`128 MB` during startup & minibuffer filtering, `32 MB` steady state), `1 MB` subprocess I/O buffer (`read-process-output-max`), Git-only VC probing, and `global-so-long-mode`.
 - **GUI theme & macOS tweaks**:
-  - Uses the light `doom-one-light` theme (from `doom-themes`, falling back to built-in `modus-operandi-tinted` until installed) in both graphical Emacs and terminal Emacs (`emacs -nw`) across macOS and Linux/ChromeOS.
+  - Uses the light `doom-one-light` theme (from `doom-themes`, falling back to built-in `modus-operandi-tinted`, or `modus-operandi` on Emacs 29, until installed) in both graphical Emacs and terminal Emacs (`emacs -nw`) across macOS and Linux/ChromeOS.
   - On macOS, Left `Option` acts as `Meta` (`Alt`); Right `Option` stays macOS default so international keyboard layouts can still type `@ [ ] { } \ | ~`.
   - On macOS, automatically adds Homebrew paths (`/opt/homebrew/bin`, `/usr/local/bin`) to `exec-path` and `PATH`, uses JetBrains Mono Medium at 12 pt in GUI editor buffers, and enables smooth trackpad scrolling (`pixel-scroll-precision-mode`) at 40% of native speed with unaccelerated one-line fallback wheel scrolling.
 - **No toolbar** in either graphical or terminal Emacs.
@@ -67,16 +67,40 @@ git clone https://github.com/tobiasmelcher/emacs-config.git ~/git/emacs-config
 
 ### 3. Point `~/.emacs.d/init.el` to the Shared Config
 
-Create `~/.emacs.d/init.el` with a single loader line:
+Create `~/.emacs.d/init.el` with this loader:
 
 ```bash
 mkdir -p ~/.emacs.d
 cat <<'EOF' > ~/.emacs.d/init.el
 ;;; init.el --- Load shared Emacs configuration from ~/git/emacs-config -*- lexical-binding: t; -*-
 
-(load (expand-file-name "~/git/emacs-config/init.el"))
+;; Prefer byte code when current, but use source after edits or Git updates.
+(let ((load-prefer-newer t))
+  (load (expand-file-name "~/git/emacs-config/init")))
 EOF
 ```
+
+### Optional: Byte-Compile the Shared Configuration
+
+Byte compilation creates `init.elc`, avoiding repeated parsing of the large
+source file and compiling custom functions to byte code. It does not eliminate
+startup work such as package initialization or theme loading.
+
+After changing `init.el` or pulling updates, compile it using your installed Emacs:
+
+```bash
+cd ~/git/emacs-config
+emacs --batch -Q --eval '(progn (require (quote package)) (package-initialize) (require (quote bytecomp)) (unless (byte-compile-file "init.el") (kill-emacs 1)))'
+```
+
+If `emacs` is not on your macOS `PATH`, substitute the executable inside your
+app bundle (for example, `~/Downloads/Emacs.app/Contents/MacOS/Emacs`). Compile
+separately on each machine using its own Emacs version. `*.elc` files are already
+ignored by Git.
+
+The loader above uses `init.elc` when current and falls back to `init.el` when
+the source is newer or no compiled file exists. Restart Emacs to use the updated
+configuration. Loading the explicit name `init.el` would bypass the byte code.
 
 ### 4. First Launch
 

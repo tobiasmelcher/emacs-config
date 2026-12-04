@@ -320,11 +320,13 @@
 
 (defun my/apply-theme ()
   "Load `doom-one-light' in both GUI and terminal Emacs.
-Falls back to built-in `modus-operandi-tinted' if `doom-one-light'
-is not installed yet (e.g., offline before `my/ensure-packages' runs)."
-  (let ((target (if (memq 'doom-one-light (custom-available-themes))
-                    'doom-one-light
-                  'modus-operandi-tinted)))
+Falls back to built-in `modus-operandi-tinted' (or `modus-operandi'
+on Emacs 29) if `doom-one-light' is not installed yet."
+  (let* ((available (custom-available-themes))
+         (target (cond ((memq 'doom-one-light available) 'doom-one-light)
+                       ((memq 'modus-operandi-tinted available)
+                        'modus-operandi-tinted)
+                       (t 'modus-operandi))))
     (unless (equal custom-enabled-themes (list target))
       (mapc #'disable-theme custom-enabled-themes)
       (load-theme target t))))
