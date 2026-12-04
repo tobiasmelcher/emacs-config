@@ -2,7 +2,7 @@
 
 A self-contained, Eclipse-style GNU Emacs configuration designed to work identically across:
 
-- **Terminal Emacs (`emacs -nw`)** on Linux / ChromeOS
+- **Terminal Emacs (`emacs -nw`)** and **GUI Emacs** on Linux / ChromeOS
 - **GUI Emacs (`Emacs.app`)** on macOS
 
 ## Features
@@ -13,15 +13,14 @@ A self-contained, Eclipse-style GNU Emacs configuration designed to work identic
   - Repository status (`HEAD` vs. working tree)
   - Branch commit log -> commit details & changed files -> 2-way diff
   - Single-file Git history and per-commit diffs
-- **Automatic package installation** — missing MELPA packages (`vdiff`, `vterm`, and their dependencies) are installed automatically on first startup (with graceful offline fallback).
-- **AI Agent prompt sender (`Alt+a`)** — asks for a prompt, attaches your selected region (or current line + file/line range), and sends it directly to a live `vterm` TUI (queued via bracketed paste) or continues an `agy` / `codex` session asynchronously.
+- **Automatic package installation** — missing MELPA packages (`doom-themes`, `vdiff`, `vterm`, and their dependencies) are installed automatically on first startup (with graceful offline fallback).
+- **AI Agent integration (`Alt+a` & Emacs server)** — `Alt+a` asks for a prompt, attaches your selected region (or current line + file/line range), and sends it directly to a live `vterm` TUI (queued via bracketed paste) or continues an `agy` / `codex` session asynchronously. Interactive sessions also start the Emacs server (`server-start`) so agents and CLI tools can inspect or control the running Emacs instance via `emacsclient --eval`.
 - **Embedded terminal (`vterm` / `libvterm`)** — full C-backed terminal emulator for smooth TUI apps like `agy` and `codex`, with bare `ESC` forwarded straight to the terminal (even in `emacs -nw`), smart `Ctrl+v`/`Cmd+v` paste (text via `vterm-yank` or native image paste on macOS), drag-and-drop file path insertion, plus `Ctrl+e` buffer switching, `Ctrl+w` buffer closing, `F5`/`F6` tab switching, and `F2` explorer toggle working directly inside `vterm`.
 - **Performance tuned** — adaptive GC (`128 MB` during startup & minibuffer filtering, `32 MB` steady state), `1 MB` subprocess I/O buffer (`read-process-output-max`), Git-only VC probing, and `global-so-long-mode`.
-- **macOS GUI ready**:
-  - Left `Option` acts as `Meta` (`Alt`); Right `Option` stays macOS default so international keyboard layouts can still type `@ [ ] { } \ | ~`.
-  - Automatically adds Homebrew paths (`/opt/homebrew/bin`, `/usr/local/bin`) to `exec-path` and `PATH`.
-  - Disables the toolbar and enables smooth trackpad scrolling (`pixel-scroll-precision-mode`) at 40% of native speed, with unaccelerated one-line fallback wheel scrolling.
-  - Uses the light `modus-operandi` theme and JetBrains Mono Medium at 12 pt only in graphical macOS Emacs; terminal Emacs uses the dark `modus-vivendi` theme and its terminal font.
+- **GUI theme & macOS tweaks**:
+  - Uses the light `doom-one-light` theme (from `doom-themes`, falling back to built-in `modus-operandi-tinted` until installed) in graphical Emacs on both macOS and Linux/ChromeOS; terminal Emacs (`emacs -nw`) keeps the dark `modus-vivendi` theme.
+  - On macOS, Left `Option` acts as `Meta` (`Alt`); Right `Option` stays macOS default so international keyboard layouts can still type `@ [ ] { } \ | ~`.
+  - On macOS, automatically adds Homebrew paths (`/opt/homebrew/bin`, `/usr/local/bin`) to `exec-path` and `PATH`, uses JetBrains Mono Medium at 12 pt in GUI editor buffers, and enables smooth trackpad scrolling (`pixel-scroll-precision-mode`) at 40% of native speed with unaccelerated one-line fallback wheel scrolling.
 - **No toolbar** in either graphical or terminal Emacs.
 - **Maximized startup** for graphical Emacs frames.
 - **Clean separation of config vs. runtime state** — this repo stays in `~/git/emacs-config`, while Emacs runtime files (`elpa/`, `backups/`, `recentf`, `places`, `custom.el`, `local.el`) stay safely in `~/.emacs.d`.
@@ -83,7 +82,7 @@ EOF
 
 Start Emacs (`emacs -nw` in terminal or open `Emacs.app` on macOS).
 
-On the first run, `my/ensure-packages` automatically refreshes ELPA/MELPA and installs missing packages (`vdiff`, `vterm`, and their dependencies). If you start Emacs offline, it skips installation cleanly and you can run `M-x my/ensure-packages` (or select it from `Alt+m`) once online.
+On the first run, `my/ensure-packages` automatically refreshes ELPA/MELPA and installs missing packages (`doom-themes`, `vdiff`, `vterm`, and their dependencies). If you start Emacs offline, it skips installation cleanly and you can run `M-x my/ensure-packages` (or select it from `Alt+m`) once online.
 
 To prevent automatic package installation while checking existing dependencies, add `(setq my/auto-install-packages nil)` before the `load` line in your `~/.emacs.d/init.el` loader. Missing packages will then remain uninstalled, including when opening a terminal; `M-x my/ensure-packages` remains available for explicit installation later. The macOS GUI font setting requires JetBrains Mono Medium to be installed separately.
 
@@ -104,7 +103,7 @@ configured font. This avoids the small vertical prompt/status-line jitter
 observed with JetBrains Mono Medium while Codex updates its activity indicator.
 
 Graphical `vterm` buffers use the same background and default foreground as
-normal editor buffers. With the light `modus-operandi` theme, both stay light.
+normal editor buffers. With the light `doom-one-light` theme, both stay light.
 Low-contrast colored text is darkened to reach a 4.5:1 contrast ratio against
 its light background, keeping pale yellow/green TUI status text readable.
 
@@ -132,8 +131,9 @@ tracked directory and then the buffer's `default-directory`.
 
 ## Opening Files and Browsing Terminal Output
 
-**F3** opens the existing file named under the cursor without a file-picker
-prompt; otherwise, it runs **Go to definition** for the symbol at point.
+**F3** opens an `http://` or `https://` link under the cursor in your default
+browser; otherwise, it opens the existing file named under the cursor without a
+file-picker prompt, or runs **Go to definition** for the symbol at point.
 In editor buffers, relative paths use the buffer's directory. In
 `vterm`, they use the terminal's working directory; browsing/copy mode prefers
 the directory recorded for the output line when shell integration provides it.
@@ -141,8 +141,8 @@ Missing files are not created. Go to definition also remains available directly
 through `Alt+m` → **Navigation: Go to definition**.
 
 In `vterm`, press **F7** to enter browsing/copy mode. Use arrow keys, Page Up/
-Page Down, or click to place the cursor on a filename, then press **F3** to open
-it in Emacs. Terminal display updates pause while browsing, so the cursor stays
+Page Down, or click to place the cursor on a link or filename, then press **F3**
+to open it. Terminal display updates pause while browsing, so the cursor stays
 where you place it. Return to the terminal buffer and press **F7** again to
 resume normal terminal input and display updates. Outside browsing mode, arrow
 keys still go to the shell or running TUI as usual.
@@ -245,7 +245,7 @@ Example `~/.emacs.d/local.el` for macOS GUI:
 | | `Alt+h` | Search across project (`project-find-regexp`) |
 | | `Ctrl+l` | Go to line number |
 | | `Ctrl+q` | Jump to last edit location across buffers (repeat for older edits) |
-| | `F3` | Open existing file at point; otherwise go to definition |
+| | `F3` | Open HTTP(S) link in browser, existing file at point, or go to definition |
 | **Terminal** | `F7` | Toggle vterm output browsing/copy mode; arrows/mouse navigate output |
 | | `Alt+Left` / `Alt+Right` | Navigate back / forward |
 | **vdiff** | `n` / `p` | Next / previous hunk |

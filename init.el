@@ -54,7 +54,7 @@
 ;;;   Ctrl+l            Go to line number
 ;;;   Ctrl+q            Jump to last edit location (across buffers, like Eclipse
 ;;;                     Last Edit Location; repeat to step through older edits)
-;;;   F3                Open the file at point, otherwise go to definition
+;;;   F3                Open URL or file at point, otherwise go to definition
 ;;;   Alt+Left          Navigate back
 ;;;   Alt+Right         Navigate forward
 ;;;
@@ -84,7 +84,7 @@
 ;;;   Using Emacs shortcuts inside vterm (libvterm):
 ;;;     Alt+m           Open the command palette directly from vterm.
 ;;;     F7              Toggle browsing/copy mode; navigate output with arrows/mouse.
-;;;     F3              Open the file at point, relative to the terminal directory.
+;;;     F3              Open the URL or file at point (relative to terminal directory).
 ;;;     ESC             Sent straight to the terminal program (e.g., close agy popups),
 ;;;                     even in terminal Emacs (`-nw'), without opening a prefix menu.
 ;;;     Ctrl+v / Cmd+v  Smart paste: pastes text via `vterm-yank', or forwards Ctrl+v
@@ -318,10 +318,20 @@
 ;;; 4. Eclipse-style Appearance & Editor Comfort
 ;;; ----------------------------------------------------------------------------
 
-(load-theme (if (and (eq system-type 'darwin) (display-graphic-p))
-                'modus-operandi
-              'modus-vivendi)
-            t)
+(defun my/apply-theme ()
+  "Load `doom-one-light' in GUI Emacs and `modus-vivendi' in terminal Emacs.
+Falls back to built-in `modus-operandi-tinted' in GUI if `doom-one-light'
+is not installed yet (e.g., offline before `my/ensure-packages' runs)."
+  (let ((target (if (display-graphic-p)
+                    (if (memq 'doom-one-light (custom-available-themes))
+                        'doom-one-light
+                      'modus-operandi-tinted)
+                  'modus-vivendi)))
+    (unless (equal custom-enabled-themes (list target))
+      (mapc #'disable-theme custom-enabled-themes)
+      (load-theme target t))))
+
+(my/apply-theme)
 
 (when (and (eq system-type 'darwin) (display-graphic-p))
   (set-face-attribute 'default nil :font "JetBrains Mono Medium" :height 120))
@@ -388,13 +398,24 @@
       (user-error "No existing file at point"))
     (find-file file)))
 
+(defun my/http-url-at-point ()
+  "Return the HTTP or HTTPS URL at point, or nil if none is present."
+  (require 'thingatpt)
+  (let ((url (thing-at-point 'url t))
+        (case-fold-search t))
+    (when (and url (string-match-p "\\`https?://" url))
+      url)))
+
 (defun my/open-file-or-definition ()
-  "Open the existing file at point, or go to the symbol's definition."
+  "Open the HTTP(S) URL or existing file at point, or go to definition."
   (interactive)
-  (let ((file (my/file-at-point)))
-    (if file
-        (find-file file)
-      (call-interactively #'xref-find-definitions))))
+  (let ((url (my/http-url-at-point)))
+    (if url
+        (browse-url url)
+      (let ((file (my/file-at-point)))
+        (if file
+            (find-file file)
+          (call-interactively #'xref-find-definitions))))))
 
 (defun my/eclipse-delete-line ()
   "Delete the entire current line (like Ctrl+D in Eclipse)."
@@ -1010,9 +1031,10 @@ inverse-video cells are left unchanged."
 (require 'package)
 (add-to-list 'package-archives '("melpa" . "https://melpa.org/packages/") t)
 (unless (bound-and-true-p package--initialized)
-  (package-initialize))
+  (package-initialize)
+  (my/apply-theme))
 
-(defvar my/required-packages '(vdiff vterm)
+(defvar my/required-packages '(doom-themes vdiff vterm)
   "ELPA/MELPA packages installed automatically on new machines.")
 
 (defcustom my/auto-install-packages t
@@ -1038,6 +1060,8 @@ Degrades gracefully without aborting startup if the machine is offline."
             (dolist (pkg missing)
               (message "Installing missing package: %s..." pkg)
               (package-install pkg))
+            (when (memq 'doom-themes missing)
+              (my/apply-theme))
             (message "All required packages installed."))
         (error
          (message "Auto-install failed (offline?): %s — retry later with M-x my/ensure-packages"
@@ -1054,7 +1078,9 @@ Degrades gracefully without aborting startup if the machine is offline."
     (vdiff-hydra/body)))
 
 (with-eval-after-load 'vdiff
-  (setq vdiff-diff-algorithm 'git-diff)
+  (setq vdiff-diff-algorithm 'git-diff
+        vdiff-disable-folding t
+        vdiff-auto-refine t)            ; highlight word-level deltas inside changed lines
   (keymap-set vdiff-mode-map "C-c" vdiff-mode-prefix-map)
   (keymap-set vdiff-mode-map "<f8>" #'vdiff-hydra/body)
   (advice-add 'vdiff-buffers :after #'my/vdiff-open-hydra))
@@ -1518,6 +1544,13 @@ Each entry contains :status (e.g., \"M\", \"A\", \"D\", \"R100\"), :path, and op
 ;;; 9. AI Agent Integration (agy & codex)
 ;;; ----------------------------------------------------------------------------
 
+;; Start the Emacs server so external CLI tools and AI agents (e.g. agy, codex)
+;; can communicate with the running Emacs instance via `emacsclient --eval'.
+(unless noninteractive
+  (require 'server)
+  (unless (server-running-p)
+    (server-start)))
+
 (defvar my/agent-prompt-history nil
   "Minibuffer history for prompts sent via `my/agent-send-prompt'.")
 
@@ -1826,7 +1859,7 @@ Pass prefix arg C-u (CHOOSE-TARGET) to always open the target picker."
     ("Search: Search across project (grep)"                        . project-find-regexp)
     ("Search: Search & replace in current file"                    . query-replace)
     ("Navigation: Jump to last edit location"                      . my/goto-last-edit-location)
-    ("Navigation: Open file or go to definition"                   . my/open-file-or-definition)
+    ("Navigation: Open URL, file, or go to definition"             . my/open-file-or-definition)
     ("Navigation: Go to definition"                                . xref-find-definitions)
     ("Navigation: Go to line number"                               . goto-line)
     ;; Editor
