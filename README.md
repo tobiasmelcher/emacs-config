@@ -18,7 +18,7 @@ A self-contained, Eclipse-style GNU Emacs configuration designed to work identic
 - **Embedded terminal (`vterm` / `libvterm`)** — full C-backed terminal emulator for smooth TUI apps like `agy` and `codex`, with bare `ESC` forwarded straight to the terminal (even in `emacs -nw`), smart `Ctrl+v`/`Cmd+v` paste (text via `vterm-yank` or native image paste on macOS), drag-and-drop file path insertion, plus `Ctrl+e` buffer switching, `Ctrl+w` buffer closing, `F5`/`F6` tab switching, and `F2` explorer toggle working directly inside `vterm`.
 - **Performance tuned** — adaptive GC (`128 MB` during startup & minibuffer filtering, `32 MB` steady state), `1 MB` subprocess I/O buffer (`read-process-output-max`), Git-only VC probing, and `global-so-long-mode`.
 - **GUI theme & macOS tweaks**:
-  - Uses the light `doom-one-light` theme (from `doom-themes`, falling back to built-in `modus-operandi-tinted` until installed) in graphical Emacs on both macOS and Linux/ChromeOS; terminal Emacs (`emacs -nw`) keeps the dark `modus-vivendi` theme.
+  - Uses the light `doom-one-light` theme (from `doom-themes`, falling back to built-in `modus-operandi-tinted` until installed) in both graphical Emacs and terminal Emacs (`emacs -nw`) across macOS and Linux/ChromeOS.
   - On macOS, Left `Option` acts as `Meta` (`Alt`); Right `Option` stays macOS default so international keyboard layouts can still type `@ [ ] { } \ | ~`.
   - On macOS, automatically adds Homebrew paths (`/opt/homebrew/bin`, `/usr/local/bin`) to `exec-path` and `PATH`, uses JetBrains Mono Medium at 12 pt in GUI editor buffers, and enables smooth trackpad scrolling (`pixel-scroll-precision-mode`) at 40% of native speed with unaccelerated one-line fallback wheel scrolling.
 - **No toolbar** in either graphical or terminal Emacs.
@@ -96,23 +96,24 @@ On **Linux / ChromeOS (Debian/Ubuntu)**, installing `elpa-vterm` via `apt` provi
 
 ---
 
-## Graphical vterm Appearance
+## vterm Appearance (Light Theme & Readable Colors)
 
 On macOS, graphical `vterm` buffers use Menlo while editor buffers keep their
 configured font. This avoids the small vertical prompt/status-line jitter
 observed with JetBrains Mono Medium while Codex updates its activity indicator.
 
-Graphical `vterm` buffers use the same background and default foreground as
-normal editor buffers. With the light `doom-one-light` theme, both stay light.
-Low-contrast colored text is darkened to reach a 4.5:1 contrast ratio against
-its light background, keeping pale yellow/green TUI status text readable.
+`vterm` buffers use the same background and default foreground as normal editor
+buffers in both graphical Emacs and terminal Emacs (`emacs -nw`). With the light
+`doom-one-light` theme, both stay light. Low-contrast colored text is darkened
+to reach a 4.5:1 contrast ratio against its light background, keeping pale
+yellow/green TUI status text readable.
 
 Vterm inherits default and basic ANSI colors from Emacs faces, but 256-color
 and true-color output can supply its own colors. Changing only the theme's
 yellow/green faces therefore may not fix a TUI's pale status text. The contrast
 adjustment covers those explicit colors as vterm renders them, without changing
 the terminal output, background colors, or other text attributes. Text on dark
-backgrounds, inverse-video cells, and terminal Emacs (`emacs -nw`) are unchanged.
+backgrounds and inverse-video cells are unchanged.
 
 After updating this configuration, restart Emacs and open a new `vterm` buffer
 (`Alt+m` → **Terminal: Open terminal (vterm)**), then launch Codex again.

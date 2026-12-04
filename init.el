@@ -319,14 +319,12 @@
 ;;; ----------------------------------------------------------------------------
 
 (defun my/apply-theme ()
-  "Load `doom-one-light' in GUI Emacs and `modus-vivendi' in terminal Emacs.
-Falls back to built-in `modus-operandi-tinted' in GUI if `doom-one-light'
+  "Load `doom-one-light' in both GUI and terminal Emacs.
+Falls back to built-in `modus-operandi-tinted' if `doom-one-light'
 is not installed yet (e.g., offline before `my/ensure-packages' runs)."
-  (let ((target (if (display-graphic-p)
-                    (if (memq 'doom-one-light (custom-available-themes))
-                        'doom-one-light
-                      'modus-operandi-tinted)
-                  'modus-vivendi)))
+  (let ((target (if (memq 'doom-one-light (custom-available-themes))
+                    'doom-one-light
+                  'modus-operandi-tinted)))
     (unless (equal custom-enabled-themes (list target))
       (mapc #'disable-theme custom-enabled-themes)
       (load-theme target t))))
@@ -341,11 +339,104 @@ is not installed yet (e.g., offline before `my/ensure-packages' runs)."
 (when (fboundp 'global-tab-line-mode)
   (global-tab-line-mode 1))
 
+;; Disable cursor blinking (saves idle full-frame repaints, especially on PGTK/Wayland)
+(when (fboundp 'blink-cursor-mode)
+  (blink-cursor-mode -1))
+
 ;; Line numbers & current-line highlight
 (global-display-line-numbers-mode 1)
 (global-hl-line-mode 1)
 (line-number-mode 1)
 (column-number-mode 1)
+
+;; Hide current-line highlight and dim the current line number during
+;; mouse/trackpad scrolling, keeping both hidden until the next non-scroll
+;; interaction (click, keypress, or window switch) to prevent edge-line
+;; distraction as Emacs keeps point inside the visible window.
+(defconst my/scroll-highlight-commands
+  '(mwheel-scroll
+    pixel-scroll-precision
+    pixel-scroll-start-momentum
+    pixel-scroll-interpolate-up
+    pixel-scroll-interpolate-down
+    scroll-bar-toolkit-scroll
+    scroll-bar-drag
+    mac-mwheel-scroll)
+  "Commands that should keep line-highlight suppression active while scrolling.")
+
+(defvar my/scroll-hl-line-suppressed nil
+  "Non-nil while `hl-line' and current line-number highlight are suppressed.")
+
+(defvar my/scroll-dimmed-line-number-buffers nil
+  "Buffers where `line-number-current-line' is temporarily remapped to `line-number'.")
+
+(defun my/scroll-hl-line-allow-p (&rest _args)
+  "Allow `hl-line' to draw only when not suppressed after scrolling."
+  (not my/scroll-hl-line-suppressed))
+
+(defun my/scroll-dim-line-number-in-buffer (buf)
+  "Remap `line-number-current-line' to `line-number' in BUF while scrolling."
+  (when (and (buffer-live-p buf)
+             (not (memq buf my/scroll-dimmed-line-number-buffers)))
+    (with-current-buffer buf
+      (when (bound-and-true-p display-line-numbers-mode)
+        (face-remap-set-base 'line-number-current-line 'line-number)
+        (push buf my/scroll-dimmed-line-number-buffers)))))
+
+(defun my/scroll-restore-highlights (&rest _args)
+  "Re-enable `hl-line' and `line-number-current-line' after scrolling."
+  (when (or my/scroll-hl-line-suppressed
+            my/scroll-dimmed-line-number-buffers)
+    (setq my/scroll-hl-line-suppressed nil)
+    (dolist (buf my/scroll-dimmed-line-number-buffers)
+      (when (buffer-live-p buf)
+        (with-current-buffer buf
+          (face-remap-reset-base 'line-number-current-line))))
+    (setq my/scroll-dimmed-line-number-buffers nil)
+    (when (and (bound-and-true-p global-hl-line-mode)
+               (fboundp 'global-hl-line-highlight))
+      (global-hl-line-highlight))
+    (when (and (bound-and-true-p hl-line-mode)
+               (fboundp 'hl-line-highlight))
+      (hl-line-highlight))))
+
+(defun my/scroll-hide-highlights (&rest args)
+  "Hide `hl-line' and current line-number highlight until the next interaction."
+  (setq my/scroll-hl-line-suppressed t)
+  (when (fboundp 'global-hl-line-unhighlight-all)
+    (global-hl-line-unhighlight-all))
+  (when (fboundp 'global-hl-line-unhighlight)
+    (global-hl-line-unhighlight))
+  (when (fboundp 'hl-line-unhighlight)
+    (hl-line-unhighlight))
+  (my/scroll-dim-line-number-in-buffer (current-buffer))
+  (let* ((event (car args))
+         (win (and (consp event)
+                   (fboundp 'mwheel-event-window)
+                   (ignore-errors (mwheel-event-window event)))))
+    (when (window-live-p win)
+      (my/scroll-dim-line-number-in-buffer (window-buffer win)))))
+
+(defun my/scroll-maybe-restore-highlights (&rest _args)
+  "Restore line highlights immediately when any non-scroll command runs."
+  (when (and (or my/scroll-hl-line-suppressed
+                 my/scroll-dimmed-line-number-buffers)
+             (not (memq this-command my/scroll-highlight-commands)))
+    (my/scroll-restore-highlights)))
+
+(with-eval-after-load 'hl-line
+  (advice-add 'global-hl-line-highlight :before-while #'my/scroll-hl-line-allow-p)
+  (advice-add 'hl-line-highlight :before-while #'my/scroll-hl-line-allow-p))
+
+(with-eval-after-load 'mwheel
+  (advice-add 'mwheel-scroll :before #'my/scroll-hide-highlights))
+
+(with-eval-after-load 'pixel-scroll
+  (advice-add 'pixel-scroll-precision :before #'my/scroll-hide-highlights)
+  (advice-add 'pixel-scroll-start-momentum :before #'my/scroll-hide-highlights))
+
+(add-hook 'pre-command-hook #'my/scroll-maybe-restore-highlights)
+(add-hook 'window-selection-change-functions #'my/scroll-maybe-restore-highlights)
 
 ;; Highlight matching parentheses and auto-close pairs
 (show-paren-mode 1)
@@ -751,83 +842,254 @@ files), and passive `*...*' system buffers last."
 ;; system package (e.g., macOS via MELPA); must be set before loading `vterm'.
 (setq vterm-always-compile-module t
       vterm-max-scrollback 10000
-      vterm-timer-delay 0.01
+      ;; Minimum interval (seconds) between coalesced redraws during bursts.
+      ;; `my/vterm-invalidate-around' redraws inline on the leading edge so
+      ;; 10 Hz TUI animations do not trigger a second timer redisplay cycle.
+      vterm-timer-delay 0.05
       vterm-shell (my/default-shell))
 
+;; Exclude `vterm-mode' from `global-font-lock-mode' so `jit-lock-mode',
+;; `jit-lock-after-change', and `jit-lock-force-redisplay' are never enabled
+;; in terminal buffers (vterm supplies explicit `font-lock-face' properties,
+;; which we keep active via buffer-local `char-property-alias-alist').
+(cond
+ ((eq font-lock-global-modes t)
+  (setq font-lock-global-modes '(not vterm-mode)))
+ ((and (consp font-lock-global-modes)
+       (eq (car font-lock-global-modes) 'not)
+       (not (memq 'vterm-mode font-lock-global-modes)))
+  (setq font-lock-global-modes
+        (append font-lock-global-modes '(vterm-mode)))))
+
 (defcustom my/vterm-readable-colors t
-  "Darken low-contrast terminal text on light graphical backgrounds.
+  "Darken low-contrast terminal text on light backgrounds (GUI and terminal).
 Default colors and the background follow the editor theme.  This also
 handles explicit 256-color and true-color text; dark backgrounds and
 inverse-video cells are left unchanged."
   :type 'boolean
   :group 'vterm)
 
+(defconst my/srgb-to-linear
+  (let ((vec (make-vector 256 0.0)))
+    (dotimes (i 256)
+      (let ((c (/ i 255.0)))
+        (aset vec i (if (<= c 0.04045)
+                        (/ c 12.92)
+                      (expt (/ (+ c 0.055) 1.055) 2.4)))))
+    vec)
+  "Precomputed sRGB byte (0..255) to linear luminance component lookup table.")
+
+(defvar vterm-timer-delay)
+(defvar vterm--redraw-timer)
+(defvar vterm--redraw-immididately)
+
+(defvar-local my/vterm-bg-cache-hex nil)
+(defvar-local my/vterm-bg-cache-lum nil)
+(defvar-local my/vterm-fg-cache nil)
 (defvar-local my/vterm-color-cache nil)
+(defvar-local my/vterm-pending-redraw nil)
+(defvar-local my/vterm-last-redraw-time 0.0)
 
-(defun my/color-luminance (rgb)
-  "Return the relative luminance of normalized RGB components."
-  (apply #'+
-         (cl-mapcar (lambda (component weight)
-                      (* weight (if (<= component 0.04045)
-                                    (/ component 12.92)
-                                  (expt (/ (+ component 0.055) 1.055) 2.4))))
-                    rgb '(0.2126 0.7152 0.0722))))
+(defun my/hex-byte (str idx)
+  "Parse two ASCII hex digits at IDX in STR into an integer 0..255."
+  (let ((hi (aref str idx))
+        (lo (aref str (1+ idx))))
+    (+ (ash (cond ((<= hi ?9) (- hi ?0))
+                  ((<= hi ?F) (- hi 55))
+                  (t (- hi 87)))
+            4)
+       (cond ((<= lo ?9) (- lo ?0))
+             ((<= lo ?F) (- lo 55))
+             (t (- lo 87))))))
 
-(defun my/vterm-readable-foreground (foreground background)
-  "Return FOREGROUND darkened if necessary for a light BACKGROUND."
-  (require 'color)
-  (unless my/vterm-color-cache
-    (setq my/vterm-color-cache (make-hash-table :test #'equal)))
-  (let* ((key (cons foreground background))
-         (cached (gethash key my/vterm-color-cache)))
-    (or cached
-        (let* ((rgb (color-name-to-rgb foreground))
-               (background-rgb (color-name-to-rgb background))
-               (background-luminance (and background-rgb
-                                         (my/color-luminance background-rgb)))
-               (result foreground))
-          (when (and rgb background-luminance (> background-luminance 0.5))
-            (while (< (/ (+ background-luminance 0.05)
-                         (+ (my/color-luminance rgb) 0.05))
-                      4.5)
-              (setq rgb (mapcar (lambda (component) (* component 0.9)) rgb)
-                    result (apply #'color-rgb-to-hex (append rgb '(2))))))
-          (puthash key result my/vterm-color-cache)))))
+(defun my/vterm-parse-rgb255 (color)
+  "Parse COLOR into a list `(R G B)' of 0..255 integers, or nil."
+  (if (and (stringp color) (= (length color) 7) (= (aref color 0) ?#))
+      (list (my/hex-byte color 1)
+            (my/hex-byte color 3)
+            (my/hex-byte color 5))
+    (when (stringp color)
+      (require 'color)
+      (let ((rgb (color-name-to-rgb color)))
+        (when rgb
+          (list (round (* 255.0 (nth 0 rgb)))
+                (round (* 255.0 (nth 1 rgb)))
+                (round (* 255.0 (nth 2 rgb)))))))))
+
+(defun my/vterm-luminance-255 (r g b)
+  "Return WCAG relative luminance for 0..255 sRGB integers R, G, B."
+  (+ (* 0.2126 (aref my/srgb-to-linear r))
+     (* 0.7152 (aref my/srgb-to-linear g))
+     (* 0.0722 (aref my/srgb-to-linear b))))
+
+(defun my/vterm-darken-fg (fg bg-lum)
+  "Return darkened `#rrggbb' for FG on light BG-LUM, or nil if already readable."
+  (let ((rgb (my/vterm-parse-rgb255 fg)))
+    (when rgb
+      (let* ((r (nth 0 rgb))
+             (g (nth 1 rgb))
+             (b (nth 2 rgb))
+             (lum (my/vterm-luminance-255 r g b))
+             (max-lum (- (/ (+ bg-lum 0.05) 4.5) 0.05)))
+        (when (and (> max-lum 0.0) (> lum max-lum))
+          ;; Estimate gamma-adjusted scale directly, then refine in 0..2 steps.
+          (let* ((scale (expt (/ max-lum (max lum 0.0001)) 0.45))
+                 (nr (min 255 (max 0 (floor (* r scale)))))
+                 (ng (min 255 (max 0 (floor (* g scale)))))
+                 (nb (min 255 (max 0 (floor (* b scale))))))
+            (while (and (> (my/vterm-luminance-255 nr ng nb) max-lum)
+                        (> (+ nr ng nb) 0))
+              (setq nr (floor (* nr 0.9))
+                    ng (floor (* ng 0.9))
+                    nb (floor (* nb 0.9))))
+            (format "#%02x%02x%02x" nr ng nb)))))))
+
+(defun my/vterm-refresh-bg-cache (&optional frame)
+  "Refresh cached light-background state once per redraw for FRAME."
+  (if (not my/vterm-readable-colors)
+      (setq my/vterm-bg-cache-hex nil
+            my/vterm-bg-cache-lum nil)
+    (let ((bg (face-background 'default frame t)))
+      (unless (equal bg my/vterm-bg-cache-hex)
+        (setq my/vterm-bg-cache-hex bg)
+        (let* ((rgb (and (stringp bg) (my/vterm-parse-rgb255 bg)))
+               (lum (and rgb (my/vterm-luminance-255 (nth 0 rgb) (nth 1 rgb) (nth 2 rgb)))))
+          (setq my/vterm-bg-cache-lum (and lum (> lum 0.5) lum)))
+        (when my/vterm-fg-cache
+          (clrhash my/vterm-fg-cache))))))
 
 (defun my/vterm-readable-content (content)
   "Adjust low-contrast foreground faces in vterm's inserted CONTENT."
-  (if (not (and my/vterm-readable-colors (display-graphic-p)
-                (derived-mode-p 'vterm-mode)))
+  (if (not my/vterm-bg-cache-lum)
       content
-    (mapcar
-     (lambda (text)
-       (if (not (stringp text))
-           text
-         (let ((result text))
-           (dolist (property '(font-lock-face face))
-             (let ((position 0))
-               (while (< position (length text))
-                 (let* ((end (next-single-property-change position property text (length text)))
-                        (face (get-text-property position property text))
-                        (foreground (plist-get face :foreground))
-                        (background (or (plist-get face :background)
-                                        (face-background 'default nil t))))
-                   (when (and (stringp foreground) (stringp background)
-                              (not (plist-get face :inverse-video)))
-                     (let ((readable (my/vterm-readable-foreground foreground background)))
-                       (unless (equal readable foreground)
-                         (when (eq result text)
-                           (setq result (copy-sequence text)))
-                         (put-text-property position end property
-                                            (plist-put (copy-sequence face) :foreground readable)
-                                            result))))
-                   (setq position end)))))
-           result)))
-     content)))
+    (let ((bg-hex my/vterm-bg-cache-hex)
+          (bg-lum my/vterm-bg-cache-lum)
+          (fg-cache (or my/vterm-fg-cache
+                        (setq my/vterm-fg-cache (make-hash-table :test #'equal)))))
+      (dolist (text content)
+        (when (stringp text)
+          (let ((len (length text))
+                (pos 0))
+            (while (< pos len)
+              (let* ((end (next-single-property-change pos 'font-lock-face text len))
+                     (face (get-text-property pos 'font-lock-face text)))
+                (when (consp face)
+                  (let ((fg (plist-get face :foreground)))
+                    (when (and (stringp fg)
+                               (not (string= fg "unspecified-fg"))
+                               (not (plist-get face :inverse-video)))
+                      (let* ((bg (plist-get face :background))
+                             (default-bg-p (or (null bg)
+                                               (string= bg "unspecified-bg")
+                                               (string= bg bg-hex)))
+                             (dark
+                              (if default-bg-p
+                                  (let ((cached (gethash fg fg-cache :miss)))
+                                    (if (not (eq cached :miss))
+                                        cached
+                                      (when (> (hash-table-count fg-cache) 4096)
+                                        (clrhash fg-cache))
+                                      (puthash fg (my/vterm-darken-fg fg bg-lum) fg-cache)))
+                                (let* ((cc (or my/vterm-color-cache
+                                               (setq my/vterm-color-cache
+                                                     (make-hash-table :test #'equal))))
+                                       (key (cons fg bg))
+                                       (cached (gethash key cc :miss)))
+                                  (if (not (eq cached :miss))
+                                      cached
+                                    (when (> (hash-table-count cc) 2048)
+                                      (clrhash cc))
+                                    (let* ((brgb (my/vterm-parse-rgb255 bg))
+                                           (blum (and brgb (my/vterm-luminance-255
+                                                            (nth 0 brgb) (nth 1 brgb) (nth 2 brgb)))))
+                                      (puthash key
+                                               (and blum (> blum 0.5)
+                                                    (my/vterm-darken-fg fg blum))
+                                               cc)))))))
+                        (when dark
+                          (put-text-property pos end 'font-lock-face
+                                             (plist-put (copy-sequence face) :foreground dark)
+                                             text))))))
+                (setq pos end))))))
+      content)))
 
-;; Disable line numbers, line highlight, and scroll margin inside vterm
-;; buffers so full-screen TUI applications (e.g., agy) render cleanly.
-;; Also intercept GUI drag-and-drop so dropped files/images insert their path.
+(defun my/vterm-invalidate-around (_orig-fn)
+  "Coalesce `vterm' redraws with leading-edge inline updates and hidden-buffer skipping.
+When a visible `vterm' buffer has not redrawn within `vterm-timer-delay',
+redraw inline inside `vterm--filter' instead of arming a separate timer.
+This eliminates a redundant redisplay cycle per TUI animation tick while
+still batching high-rate output bursts with a single trailing timer."
+  (let ((windows (get-buffer-window-list (current-buffer) nil t)))
+    (if (null windows)
+        (progn
+          (when (timerp vterm--redraw-timer)
+            (cancel-timer vterm--redraw-timer))
+          (setq vterm--redraw-timer nil
+                my/vterm-pending-redraw t))
+      (let* ((now (float-time))
+             (delay vterm-timer-delay)
+             (elapsed (- now my/vterm-last-redraw-time)))
+        (if (or vterm--redraw-immididately
+                (null delay)
+                (>= elapsed delay))
+            (progn
+              (when (timerp vterm--redraw-timer)
+                (cancel-timer vterm--redraw-timer)
+                (setq vterm--redraw-timer nil))
+              (setq vterm--redraw-immididately nil
+                    my/vterm-last-redraw-time now)
+              (vterm--delayed-redraw (current-buffer)))
+          (unless vterm--redraw-timer
+            (setq vterm--redraw-timer
+                  (run-with-timer (max 0.01 (- delay elapsed)) nil
+                                  #'vterm--delayed-redraw (current-buffer)))))))))
+
+(defun my/vterm-delayed-redraw-around (orig-fn buffer)
+  "Skip redraws for hidden vterm buffers and refresh light-bg cache once per redraw."
+  (when (buffer-live-p buffer)
+    (let ((windows (get-buffer-window-list buffer nil t)))
+      (with-current-buffer buffer
+        (if (null windows)
+            (setq vterm--redraw-timer nil
+                  my/vterm-pending-redraw t)
+          (setq my/vterm-pending-redraw nil
+                my/vterm-last-redraw-time (float-time))
+          (my/vterm-refresh-bg-cache (window-frame (car windows)))
+          (funcall orig-fn buffer))))))
+
+(defun my/vterm-flush-visible-redraws (&optional frame)
+  "Immediately redraw any newly visible `vterm' buffers that deferred redraws."
+  (when (fboundp 'vterm--delayed-redraw)
+    (dolist (win (window-list frame 'no-minibuf))
+      (let ((buf (window-buffer win)))
+        (when (and (buffer-live-p buf)
+                   (buffer-local-value 'my/vterm-pending-redraw buf))
+          (vterm--delayed-redraw buf))))))
+
+(defun my/vterm-flush-before-copy-mode (&rest _args)
+  "Flush any deferred redraw before entering `vterm-copy-mode'."
+  (when (and my/vterm-pending-redraw (fboundp 'vterm--delayed-redraw))
+    (vterm--delayed-redraw (current-buffer))))
+
+(defun my/vterm-byte-compile-helpers ()
+  "Byte-compile `vterm' hot-path color and redraw helpers when `vterm' is loaded."
+  (require 'bytecomp)
+  (let ((byte-compile-warnings nil))
+    (dolist (fn '(my/hex-byte
+                  my/vterm-parse-rgb255
+                  my/vterm-luminance-255
+                  my/vterm-darken-fg
+                  my/vterm-refresh-bg-cache
+                  my/vterm-readable-content
+                  my/vterm-invalidate-around
+                  my/vterm-delayed-redraw-around))
+      (unless (byte-code-function-p (symbol-function fn))
+        (byte-compile fn)))))
+
+;; Disable line numbers, line highlight, scroll margin, edit-history hooks,
+;; mode-line line/col scanning, paren matching, and bidi scanning inside vterm
+;; buffers so animated TUI applications (e.g., agy) stay fast and render cleanly.
+;; Also intercept GUI drag-and-drop to insert file paths.
 (defun my/vterm-dnd-file (uri _action)
   "Insert a dragged file's path into the current `vterm' buffer instead of opening it."
   (let ((file (dnd-get-local-file-name uri t)))
@@ -839,15 +1101,32 @@ inverse-video cells are left unchanged."
   "Configure terminal font, editor overlays, and file drop in `vterm' buffers."
   (when (and (eq system-type 'darwin) (display-graphic-p))
     (buffer-face-set '(:family "Menlo")))
+  (when (bound-and-true-p font-lock-mode)
+    (font-lock-mode -1))
+  (when (fboundp 'jit-lock-mode)
+    (jit-lock-mode nil))
+  ;; Keep vterm's `font-lock-face' text properties rendering with `font-lock-mode' off.
+  (setq-local char-property-alias-alist '((face font-lock-face)))
   (display-line-numbers-mode -1)
   (setq-local global-hl-line-mode nil)
+  (setq-local line-number-mode nil)
+  (setq-local column-number-mode nil)
+  (setq-local after-change-functions nil)
+  (setq-local cursor-in-non-selected-windows nil)
+  (when (fboundp 'show-paren-local-mode)
+    (show-paren-local-mode -1))
   (setq-local scroll-margin 0)
-  (setq-local truncate-lines nil)
+  ;; `vterm' wraps lines itself via `vterm-line-wrap' fake newlines; keeping
+  ;; `truncate-lines' non-nil avoids costly soft-wrap scans on every `recenter'.
+  (setq-local truncate-lines t)
+  (setq-local bidi-paragraph-direction 'left-to-right)
+  (setq-local bidi-inhibit-bpa t)
   (setq-local dnd-protocol-alist
               (cons '("^file:" . my/vterm-dnd-file)
                     (bound-and-true-p dnd-protocol-alist))))
 
 (add-hook 'vterm-mode-hook #'my/setup-vterm-buffer)
+(add-hook 'window-buffer-change-functions #'my/vterm-flush-visible-redraws)
 
 ;; Smart clipboard paste for `vterm' (text + images for agy / codex):
 ;; Modern TUIs (`agy', `codex') read images directly from the system clipboard
@@ -961,6 +1240,10 @@ inverse-video cells are left unchanged."
 
 ;; Allow direct buffer, tab, close, paste, and explorer shortcuts from inside vterm:
 (with-eval-after-load 'vterm
+  (my/vterm-byte-compile-helpers)
+  (advice-add 'vterm--invalidate :around #'my/vterm-invalidate-around)
+  (advice-add 'vterm--delayed-redraw :around #'my/vterm-delayed-redraw-around)
+  (advice-add 'vterm-copy-mode :before #'my/vterm-flush-before-copy-mode)
   (advice-add 'vterm--insert :filter-args #'my/vterm-readable-content)
   (add-to-list 'vterm-keymap-exceptions "M-m")
   (add-to-list 'vterm-keymap-exceptions "C-e")
