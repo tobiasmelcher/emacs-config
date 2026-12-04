@@ -1022,7 +1022,7 @@ redraw inline inside `vterm--filter' instead of arming a separate timer.
 This eliminates a redundant redisplay cycle per TUI animation tick while
 still batching high-rate output bursts with a single trailing timer."
   (let ((windows (get-buffer-window-list (current-buffer) nil t)))
-    (if (null windows)
+    (if (or (bound-and-true-p vterm-copy-mode) (null windows))
         (progn
           (when (timerp vterm--redraw-timer)
             (cancel-timer vterm--redraw-timer))
@@ -1047,13 +1047,16 @@ still batching high-rate output bursts with a single trailing timer."
                                   #'vterm--delayed-redraw (current-buffer)))))))))
 
 (defun my/vterm-delayed-redraw-around (orig-fn buffer)
-  "Skip redraws for hidden vterm buffers and refresh light-bg cache once per redraw."
+  "Defer redraws while copying or hidden; refresh light-bg cache before drawing."
   (when (buffer-live-p buffer)
     (let ((windows (get-buffer-window-list buffer nil t)))
       (with-current-buffer buffer
-        (if (null windows)
-            (setq vterm--redraw-timer nil
-                  my/vterm-pending-redraw t)
+        (if (or (bound-and-true-p vterm-copy-mode) (null windows))
+            (progn
+              (when (timerp vterm--redraw-timer)
+                (cancel-timer vterm--redraw-timer))
+              (setq vterm--redraw-timer nil
+                    my/vterm-pending-redraw t))
           (setq my/vterm-pending-redraw nil
                 my/vterm-last-redraw-time (float-time))
           (my/vterm-refresh-bg-cache (window-frame (car windows)))
@@ -1069,9 +1072,36 @@ still batching high-rate output bursts with a single trailing timer."
           (vterm--delayed-redraw buf))))))
 
 (defun my/vterm-flush-before-copy-mode (&rest _args)
-  "Flush any deferred redraw before entering `vterm-copy-mode'."
-  (when (and my/vterm-pending-redraw (fboundp 'vterm--delayed-redraw))
-    (vterm--delayed-redraw (current-buffer))))
+  "Flush pending output and cancel redraw timers before entering copy mode.
+Do not redraw when leaving copy mode: its text and point must stay frozen
+until vterm has restored its live terminal state."
+  (unless (bound-and-true-p vterm-copy-mode)
+    (when (timerp vterm--redraw-timer)
+      (cancel-timer vterm--redraw-timer)
+      (setq vterm--redraw-timer nil
+            my/vterm-pending-redraw t))
+    (when (and my/vterm-pending-redraw (fboundp 'vterm--delayed-redraw))
+      (vterm--delayed-redraw (current-buffer)))))
+
+(defvar-local my/vterm-copy-cursor-type nil)
+(defvar-local my/vterm-copy-cursor-saved-p nil)
+
+(defun my/vterm-flush-after-copy-mode ()
+  "Show a browsing cursor in copy mode; restore it and flush output on exit.
+TUIs such as Pi hide the terminal cursor.  GUI Emacs must show its own
+cursor while browsing, otherwise point moves but navigation is invisible."
+  (if (bound-and-true-p vterm-copy-mode)
+      (progn
+        (unless my/vterm-copy-cursor-saved-p
+          (setq my/vterm-copy-cursor-type cursor-type
+                my/vterm-copy-cursor-saved-p t))
+        (setq-local cursor-type 'box))
+    (when my/vterm-copy-cursor-saved-p
+      (setq-local cursor-type my/vterm-copy-cursor-type)
+      (setq my/vterm-copy-cursor-saved-p nil))
+    (when (and my/vterm-pending-redraw
+               (fboundp 'vterm--delayed-redraw))
+      (vterm--delayed-redraw (current-buffer)))))
 
 (defun my/vterm-byte-compile-helpers ()
   "Byte-compile `vterm' hot-path color and redraw helpers when `vterm' is loaded."
@@ -1246,6 +1276,7 @@ still batching high-rate output bursts with a single trailing timer."
   (advice-add 'vterm--invalidate :around #'my/vterm-invalidate-around)
   (advice-add 'vterm--delayed-redraw :around #'my/vterm-delayed-redraw-around)
   (advice-add 'vterm-copy-mode :before #'my/vterm-flush-before-copy-mode)
+  (add-hook 'vterm-copy-mode-hook #'my/vterm-flush-after-copy-mode)
   (advice-add 'vterm--insert :filter-args #'my/vterm-readable-content)
   (add-to-list 'vterm-keymap-exceptions "M-m")
   (add-to-list 'vterm-keymap-exceptions "C-e")

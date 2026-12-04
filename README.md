@@ -172,6 +172,12 @@ where you place it. Return to the terminal buffer and press **F7** again to
 resume normal terminal input and display updates. Outside browsing mode, arrow
 keys still go to the shell or running TUI as usual.
 
+Copy mode defers incoming redraws in Emacs itself, including redraw timers
+already queued before F7. This keeps mouse and arrow navigation stable on
+macOS GUI Emacs even if the terminal process continues producing output.
+It also shows a box cursor while browsing, even when Pi or another TUI hides
+the live terminal cursor, and restores the terminal cursor setting on exit.
+
 ## Launching Applications from Dired
 
 Dired opens files in Emacs and browses directories with **Enter**; it does not
