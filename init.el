@@ -40,6 +40,9 @@
 ;;;   Alt+Up            Move current line up
 ;;;   Alt+Down          Move current line down
 ;;;   Alt+d             Duplicate current line (Eclipse Duplicate Line)
+;;;   Shift+Enter       Insert new indented line below current line without
+;;;                     splitting it (also Alt+Enter in terminals that do not
+;;;                     distinguish Shift+Enter)
 ;;;   Ctrl+/            Toggle comment on line/region (also Ctrl+7 on DE layout)
 ;;;   Alt+f             Format / indent entire buffer (Eclipse Format)
 ;;;   Ctrl+Space        Code completion (Content Assist)
@@ -550,6 +553,15 @@ on Emacs 29) if `doom-one-light' is not installed yet."
     (insert line)
     (move-to-column col)))
 
+(defun my/insert-line-below ()
+  "Insert an indented new line below the current line (Eclipse Shift+Enter).
+Works from anywhere on the current line without splitting it."
+  (interactive)
+  (barf-if-buffer-read-only)
+  (deactivate-mark)
+  (end-of-line)
+  (newline-and-indent))
+
 (defun my/eclipse-format-buffer ()
   "Indent the entire buffer cleanly (Eclipse Format)."
   (interactive)
@@ -1036,6 +1048,10 @@ buffer-local insert-forwarding hook."
 (keymap-global-set "M-<up>"    #'my/move-line-up)
 (keymap-global-set "M-<down>"  #'my/move-line-down)
 (keymap-global-set "M-d"       #'my/duplicate-line)
+(keymap-global-set "S-<return>" #'my/insert-line-below)
+(keymap-global-set "S-RET"      #'my/insert-line-below)
+(keymap-global-set "M-<return>" #'my/insert-line-below) ; terminal-safe fallback
+(keymap-global-set "M-RET"      #'my/insert-line-below) ; terminal-safe fallback
 (keymap-global-set "C-/"       #'comment-line)
 (keymap-global-set "C-_"       #'comment-line) ; Ctrl+/ often sends C-_ in terminals
 (keymap-global-set "M-f"       #'my/eclipse-format-buffer)
@@ -1910,6 +1926,7 @@ Pass prefix arg C-u (CHOOSE-TARGET) to always open the target picker."
     ;; Editor
     ("Editor: Format / indent entire buffer"                       . my/eclipse-format-buffer)
     ("Editor: Duplicate current line"                              . my/duplicate-line)
+    ("Editor: Insert new line below current line"                  . my/insert-line-below)
     ("Editor: Toggle comment on line/region"                       . comment-line)
     ;; Packages
     ("Packages: Install missing MELPA packages"                    . my/ensure-packages))
@@ -1922,6 +1939,9 @@ Pass prefix arg C-u (CHOOSE-TARGET) to always open the target picker."
       (let ((desc (key-description keys)))
         (setq desc (replace-regexp-in-string "C-" "Ctrl+" desc t t))
         (setq desc (replace-regexp-in-string "M-" "Alt+" desc t t))
+        (setq desc (replace-regexp-in-string "S-" "Shift+" desc t t))
+        (setq desc (replace-regexp-in-string "<return>" "Enter" desc t t))
+        (setq desc (replace-regexp-in-string "RET" "Enter" desc t t))
         (setq desc (replace-regexp-in-string "<f\\([0-9]+\\)>" "F\\1" desc))
         desc))))
 

@@ -245,6 +245,7 @@ Example `~/.emacs.d/local.el` for macOS GUI:
 | | `Ctrl+d` | Delete current line |
 | | `Alt+Up` / `Alt+Down` | Move current line up / down |
 | | `Alt+d` | Duplicate current line |
+| | `Shift+Enter` (`Alt+Enter` in terminals) | Insert new indented line below current line without splitting it |
 | | `Ctrl+/` | Toggle comment on line or region |
 | | `Alt+f` | Format / indent entire buffer |
 | **Search & Nav** | `Ctrl+p` | Live-filter all lines in current buffer |

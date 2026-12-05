@@ -150,5 +150,33 @@
       (when (buffer-live-p buf)
         (kill-buffer buf)))))
 
+(ert-deftest my/insert-line-below-eclipse-shift-enter ()
+  (should (eq (keymap-global-lookup "S-<return>") #'my/insert-line-below))
+  (should (eq (keymap-global-lookup "S-RET") #'my/insert-line-below))
+  (should (eq (keymap-global-lookup "M-<return>") #'my/insert-line-below))
+  (should (eq (keymap-global-lookup "M-RET") #'my/insert-line-below))
+  ;; Inside ghostel, Shift+Enter must still forward to the terminal (e.g., agy/codex).
+  (should (eq (keymap-lookup ghostel-semi-char-mode-map "S-<return>")
+              #'ghostel--send-event))
+  (with-temp-buffer
+    (emacs-lisp-mode)
+    (insert "(progn\n  (foo bar))")
+    ;; Put point in the middle of the second line with an active region.
+    (goto-char (point-min))
+    (forward-line 1)
+    (forward-char 4)
+    (push-mark (point) t t)
+    (forward-char 3)
+    (my/insert-line-below)
+    (should-not (use-region-p))
+    (should (equal (buffer-string) "(progn\n  (foo bar))\n"))
+    (should (= (line-number-at-pos) 3)))
+  (with-temp-buffer
+    (insert "hello world")
+    (goto-char 4)
+    (read-only-mode 1)
+    (should-error (my/insert-line-below) :type 'buffer-read-only)
+    (should (= (point) 4))))
+
 (provide 'ghostel-config-tests)
 ;;; ghostel-config-tests.el ends here
