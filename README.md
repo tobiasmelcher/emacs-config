@@ -8,14 +8,14 @@ A self-contained, Eclipse-style GNU Emacs configuration designed to work identic
 ## Features
 
 - **Eclipse-inspired, terminal-safe shortcuts** — uses `Ctrl`, `Alt`, and `F`-keys so every binding works identically in terminals (`emacs -nw`) and GUI Emacs.
-- **Command palette (`Alt+m`)** — live-filtered menu exposing all custom Git, `vdiff`, terminal, search, navigation, and editor commands; also works inside `vterm` and its copy mode.
+- **Command palette (`Alt+m`)** — live-filtered menu exposing all custom Git, `vdiff`, terminal, search, navigation, and editor commands; also works inside `ghostel` and its copy mode.
 - **Built-in Git + 2-way `vdiff` workflows**:
   - Repository status (`HEAD` vs. working tree)
   - Branch commit log -> commit details & changed files -> 2-way diff
   - Single-file Git history and per-commit diffs
-- **Automatic package installation** — missing MELPA packages (`doom-themes`, `vdiff`, `vterm`, and their dependencies) are installed automatically on first startup (with graceful offline fallback).
-- **AI Agent integration (`Alt+a` & Emacs server)** — `Alt+a` asks for a prompt, attaches your selected region (or current line + file/line range), and sends it directly to a live `vterm` TUI (queued via bracketed paste) or continues an `agy` / `codex` session asynchronously. Interactive sessions also start the Emacs server (`server-start`) so agents and CLI tools can inspect or control the running Emacs instance via `emacsclient --eval`.
-- **Embedded terminal (`vterm` / `libvterm`)** — full C-backed terminal emulator for smooth TUI apps like `agy` and `codex`, with bare `ESC` forwarded straight to the terminal (even in `emacs -nw`), smart `Ctrl+v`/`Cmd+v` paste (text via `vterm-yank` or native image paste on macOS), drag-and-drop file path insertion, plus `Ctrl+e` buffer switching, `Ctrl+w` buffer closing, `F5`/`F6` tab switching, and `F2` explorer toggle working directly inside `vterm`.
+- **Automatic package installation** — missing MELPA packages (`doom-themes`, `vdiff`, `ghostel`, and their dependencies) are installed automatically on first startup (with graceful offline fallback).
+- **AI Agent integration (`Alt+a` & Emacs server)** — `Alt+a` asks for a prompt, attaches your selected region (or current line + file/line range), and sends it directly to a live `ghostel` TUI (queued via bracketed paste) or continues an `agy` / `codex` session asynchronously. Interactive sessions also start the Emacs server (`server-start`) so agents and CLI tools can inspect or control the running Emacs instance via `emacsclient --eval`.
+- **Embedded terminal (`ghostel` / `libghostty`)** — configured for TUI apps like `agy`, `pi`, `codex`, and `claude`: bare `ESC` forwarded straight to the terminal (even in `emacs -nw`), smart `Ctrl+v`/`Cmd+v` paste (text via bracketed paste or native image paste on macOS/Wayland), drag-and-drop file path insertion, native light-theme OSC 10/11 color reporting, `F7` copy mode, `F3` URL/file-at-point, plus `Ctrl+e` buffer switching, `Ctrl+w` buffer closing, `F5`/`F6` tab switching, and `F2` explorer toggle working directly inside the terminal.
 - **Performance tuned** — adaptive GC (`128 MB` during startup & minibuffer filtering, `32 MB` steady state), `1 MB` subprocess I/O buffer (`read-process-output-max`), Git-only VC probing, and `global-so-long-mode`.
 - **GUI theme & macOS tweaks**:
   - Uses the light `doom-one-light` theme (from `doom-themes`, falling back to built-in `modus-operandi-tinted`, or `modus-operandi` on Emacs 29, until installed) in both graphical Emacs and terminal Emacs (`emacs -nw`) across macOS and Linux/ChromeOS.
@@ -30,10 +30,10 @@ A self-contained, Eclipse-style GNU Emacs configuration designed to work identic
 
 ## Requirements
 
-- **GNU Emacs 30+** recommended (Emacs 29+ minimum, built with dynamic module support for `vterm`)
+- **GNU Emacs 30+** recommended (Emacs 29+ minimum, built with dynamic module support for `ghostel`)
 - **Git** (for Git history / status / `vdiff` workflows)
 - Standard POSIX `find` (used by `Alt+o` outside Git repositories)
-- **`vterm` (`libvterm`)** — prebuilt via `elpa-vterm` on Debian/ChromeOS, or built automatically from MELPA with `cmake` + `libvterm` on macOS
+- **`ghostel` (`libghostty`)** — installed from MELPA; automatically downloads its prebuilt native module (`.so` on Linux/ChromeOS, `.dylib` on macOS Apple Silicon/Intel) on first launch (`ghostel-module-auto-install` is set to `'download`) with no local compiler required
 
 ---
 
@@ -53,8 +53,10 @@ brew install --cask emacs
 
 **Linux / ChromeOS (Debian/Ubuntu):**
 ```bash
-sudo apt update && sudo apt install emacs elpa-vterm git
+sudo apt update && sudo apt install emacs git
 ```
+
+*(Tip for ChromeOS Terminal / `emacs -nw`: export `COLORTERM=truecolor` in `~/.bashrc` so Emacs uses 24-bit colors and `doom-one-light` renders its full GUI palette, including the subtle current-line highlight.)*
 
 ### 2. Clone This Repository
 
@@ -106,77 +108,52 @@ configuration. Loading the explicit name `init.el` would bypass the byte code.
 
 Start Emacs (`emacs -nw` in terminal or open `Emacs.app` on macOS).
 
-On the first run, `my/ensure-packages` automatically refreshes ELPA/MELPA and installs missing packages (`doom-themes`, `vdiff`, `vterm`, and their dependencies). If you start Emacs offline, it skips installation cleanly and you can run `M-x my/ensure-packages` (or select it from `Alt+m`) once online.
+On the first run, `my/ensure-packages` automatically refreshes ELPA/MELPA and installs missing packages (`doom-themes`, `vdiff`, `ghostel`, and their dependencies). If you start Emacs offline, it skips installation cleanly and you can run `M-x my/ensure-packages` (or select it from `Alt+m`) once online.
 
 To prevent automatic package installation while checking existing dependencies, add `(setq my/auto-install-packages nil)` before the `load` line in your `~/.emacs.d/init.el` loader. Missing packages will then remain uninstalled, including when opening a terminal; `M-x my/ensure-packages` remains available for explicit installation later. The macOS GUI font setting requires JetBrains Mono Medium to be installed separately.
 
 To adjust macOS trackpad sensitivity, add `(setq my/macos-trackpad-scroll-factor 0.25)` to `~/.emacs.d/local.el` and restart Emacs. The default is `0.4`; smaller positive values scroll more slowly, and `1.0` restores native precision-scroll speed. Terminal scrolling is unchanged.
 
-On **macOS**, install the build prerequisites for `vterm` so Emacs can compile `vterm-module` automatically on first launch:
-```bash
-brew install cmake libvterm
-```
-On **Linux / ChromeOS (Debian/Ubuntu)**, installing `elpa-vterm` via `apt` provides the precompiled module with no compilation needed.
+On both **macOS** and **Linux / ChromeOS (Debian/Ubuntu)**, `ghostel` requires no extra build tools — it automatically downloads the matching prebuilt native module (`.dylib` on macOS, `.so` on Linux/ChromeOS) on first launch.
 
 ---
 
-## vterm Appearance (Light Theme & Readable Colors)
+## Terminal Appearance (`ghostel`: Light Theme & Readable Colors)
 
-On macOS, graphical `vterm` buffers use Menlo while editor buffers keep their
+On macOS, graphical `ghostel` buffers (via `ghostel-default`) use Menlo while editor buffers keep their
 configured font. This avoids the small vertical prompt/status-line jitter
 observed with JetBrains Mono Medium while Codex updates its activity indicator.
 
-`vterm` buffers use the same background and default foreground as normal editor
+`ghostel` buffers use the same background and default foreground as normal editor
 buffers in both graphical Emacs and terminal Emacs (`emacs -nw`). With the light
-`doom-one-light` theme, both stay light. Low-contrast colored text is darkened
-to reach a 4.5:1 contrast ratio against its light background, keeping pale
-yellow/green TUI status text readable.
+`doom-one-light` theme, `ghostel` stays light and natively reports the light color
+scheme and palette via OSC 10/11 so modern TUIs (`agy`, `codex`, `pi`, `claude`) select
+their light palette automatically with no redraw hooks.
 
-Vterm inherits default and basic ANSI colors from Emacs faces, but 256-color
-and true-color output can supply its own colors. Changing only the theme's
-yellow/green faces therefore may not fix a TUI's pale status text. The contrast
-adjustment covers those explicit colors as vterm renders them, without changing
-the terminal output, background colors, or other text attributes. Text on dark
-backgrounds and inverse-video cells are unchanged.
-
-After updating this configuration, restart Emacs and open a new `vterm` buffer
-(`Alt+m` → **Terminal: Open terminal (vterm)**), then launch Codex again.
-To disable the text contrast adjustment, add
-`(setq my/vterm-readable-colors nil)` before the shared config's `load` line
-in `~/.emacs.d/init.el` and restart Emacs. The previous dark-background override
-has been removed; any old `my/vterm-dark-background` setting can be deleted.
-
-## Git Commands from vterm
+## Git Commands from `ghostel`
 
 `Alt+m` → **Git (Repo): Changed files (status)** uses the live terminal shell's
 working directory on macOS and Linux. This also works while Codex is running,
 even without shell integration updating Emacs's `default-directory` after `cd`.
-If the process directory cannot be read, the command falls back to vterm's
-tracked directory and then the buffer's `default-directory`.
+If the process directory cannot be read, the command falls back to the buffer's
+OSC 7 / `default-directory`.
 
 ## Opening Files and Browsing Terminal Output
 
-**F3** opens an `http://` or `https://` link under the cursor in your default
+**F3** opens an OSC 8 hyperlink or `http://` / `https://` link under the cursor in your default
 browser; otherwise, it opens the existing file named under the cursor without a
 file-picker prompt, or runs **Go to definition** for the symbol at point.
 In editor buffers, relative paths use the buffer's directory. In
-`vterm`, they use the terminal's working directory; browsing/copy mode prefers
-the directory recorded for the output line when shell integration provides it.
+`ghostel`, they use the terminal's working directory.
 Missing files are not created. Go to definition also remains available directly
 through `Alt+m` → **Navigation: Go to definition**.
 
-In `vterm`, press **F7** to enter browsing/copy mode. Use arrow keys, Page Up/
+In `ghostel`, press **F7** to enter browsing/copy mode. Use arrow keys, Page Up/
 Page Down, or click to place the cursor on a link or filename, then press **F3**
 to open it. Terminal display updates pause while browsing, so the cursor stays
 where you place it. Return to the terminal buffer and press **F7** again to
 resume normal terminal input and display updates. Outside browsing mode, arrow
 keys still go to the shell or running TUI as usual.
-
-Copy mode defers incoming redraws in Emacs itself, including redraw timers
-already queued before F7. This keeps mouse and arrow navigation stable on
-macOS GUI Emacs even if the terminal process continues producing output.
-It also shows a box cursor while browsing, even when Pi or another TUI hides
-the live terminal cursor, and restores the terminal cursor setting on exit.
 
 ## Launching Applications from Dired
 
@@ -210,7 +187,7 @@ Dired **`&`** prompt: Dired substitutes the selected filename into the command
 and executes it. The file must have execute permission. `xdg-open` is not a
 general-purpose executable launcher. Windows commands depend on the shell
 configured in Emacs; the `cmd.exe` example is not PowerShell syntax. These are
-standard Dired instructions, not a claim that this configuration's `vterm`
+standard Dired instructions, not a claim that this configuration's `ghostel`
 integration supports native Windows.
 
 ---
@@ -277,7 +254,7 @@ Example `~/.emacs.d/local.el` for macOS GUI:
 | | `Ctrl+l` | Go to line number |
 | | `Ctrl+q` | Jump to last edit location across buffers (repeat for older edits) |
 | | `F3` | Open HTTP(S) link in browser, existing file at point, or go to definition |
-| **Terminal** | `F7` | Toggle vterm output browsing/copy mode; arrows/mouse navigate output |
+| **Terminal** | `F7` | Toggle terminal output browsing/copy mode (`ghostel`); arrows/mouse navigate output |
 | | `Alt+Left` / `Alt+Right` | Navigate back / forward |
 | **vdiff** | `n` / `p` | Next / previous hunk |
 | | `o` / `O` / `c` / `C` | Open / close folds |

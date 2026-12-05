@@ -75,28 +75,28 @@
 ;;;     F8 (or C-c h)   Reopen vdiff menu (if dismissed)
 ;;;     C-c q           Quit vdiff directly (without menu)
 ;;;
-;;; --- Terminal & AI Agents (vterm / agy / codex) -----------------------------
+;;; --- Terminal & AI Agents (ghostel / agy / codex) ---------------------------
 ;;;   Alt+a             Send prompt + selected region (or current line) to a
-;;;                     running agent (live vterm TUI, `agy', or `codex')
+;;;                     running agent (live ghostel TUI, `agy', or `codex')
 ;;;                     (C-u Alt+a = always show target picker)
-;;;   Alt+m             Choose "Terminal: Open terminal (vterm)" (always opens
-;;;                     a new buffer when a vterm buffer is already open)
+;;;   Alt+m             Choose "Terminal: Open terminal (ghostel)" (always opens
+;;;                     a new buffer when one is already open)
 ;;;
-;;;   Using Emacs shortcuts inside vterm (libvterm):
-;;;     Alt+m           Open the command palette directly from vterm.
+;;;   Using Emacs shortcuts inside ghostel (libghostty):
+;;;     Alt+m           Open the command palette directly from the terminal.
 ;;;     F7              Toggle browsing/copy mode; navigate output with arrows/mouse.
 ;;;     F3              Open the URL or file at point (relative to terminal directory).
 ;;;     ESC             Sent straight to the terminal program (e.g., close agy popups),
 ;;;                     even in terminal Emacs (`-nw'), without opening a prefix menu.
-;;;     Ctrl+v / Cmd+v  Smart paste: pastes text via `vterm-yank', or forwards Ctrl+v
-;;;                     to `agy'/`codex' when the macOS clipboard holds an image.
-;;;     Drag & Drop     Drop an image/file onto vterm (GUI) to insert its file path.
-;;;     Ctrl+e          Switch open buffers & recent files directly from vterm.
-;;;     Ctrl+w          Close the current vterm buffer.
-;;;     F5 / F6         Switch tabs directly from vterm.
-;;;     F2              Toggle file explorer directly from vterm.
-;;;     Ctrl+c Ctrl+t   Toggle copy mode (freeze output to scroll/search/copy;
-;;;                     press Enter or Ctrl+c Ctrl+t again to return).
+;;;     Ctrl+v / Cmd+v  Smart paste: pastes text via bracketed paste, or forwards
+;;;                     Ctrl+v to `agy'/`codex' when the clipboard holds an image.
+;;;     Drag & Drop     Drop an image/file onto the terminal (GUI) to insert its path.
+;;;     Ctrl+e          Switch open buffers & recent files directly from the terminal.
+;;;     Ctrl+w          Close the current terminal buffer.
+;;;     F5 / F6         Switch tabs directly from the terminal.
+;;;     F2              Toggle file explorer directly from the terminal.
+;;;     Ctrl+c Ctrl+t   Toggle copy mode (freeze output to scroll/search/copy).
+;;;     Ctrl+c Ctrl+e   Toggle live Emacs mode (browse while output streams).
 ;;;     Ctrl+c Ctrl+c   Send a literal Ctrl+C to the running program.
 ;;;
 ;;; --- Essential Emacs Basics -------------------------------------------------
@@ -471,14 +471,11 @@ on Emacs 29) if `doom-one-light' is not installed yet."
 ;;; ----------------------------------------------------------------------------
 
 (defun my/file-at-point ()
-  "Return the existing file at point, using vterm's directory when applicable."
+  "Return the existing file at point, using the terminal's directory when applicable."
   (require 'ffap)
   (let* ((default-directory
-          (if (derived-mode-p 'vterm-mode)
-              (or (and (bound-and-true-p vterm-copy-mode)
-                       (fboundp 'vterm--get-pwd)
-                       (ignore-errors (vterm--get-pwd)))
-                  (my/vterm-working-directory))
+          (if (derived-mode-p 'ghostel-mode)
+              (my/ghostel-working-directory)
             default-directory))
          (file (ffap-file-at-point)))
     (when file
@@ -503,13 +500,18 @@ on Emacs 29) if `doom-one-light' is not installed yet."
 (defun my/open-file-or-definition ()
   "Open the HTTP(S) URL or existing file at point, or go to definition."
   (interactive)
-  (let ((url (my/http-url-at-point)))
-    (if url
-        (browse-url url)
-      (let ((file (my/file-at-point)))
-        (if file
-            (find-file file)
-          (call-interactively #'xref-find-definitions))))))
+  (if (and (derived-mode-p 'ghostel-mode)
+           (fboundp 'ghostel--uri-at-pos)
+           (fboundp 'ghostel-open-link-at-point)
+           (ghostel--uri-at-pos (point)))
+      (ghostel-open-link-at-point)
+    (let ((url (my/http-url-at-point)))
+      (if url
+          (browse-url url)
+        (let ((file (my/file-at-point)))
+          (if file
+              (find-file file)
+            (call-interactively #'xref-find-definitions)))))))
 
 (defun my/eclipse-delete-line ()
   "Delete the entire current line (like Ctrl+D in Eclipse)."
@@ -635,27 +637,45 @@ with depth and count limits. Pass prefix arg C-u Alt+o to pick the root dir."
       (and (file-executable-p "/bin/zsh") "/bin/zsh")
       "/bin/bash"))
 
-(declare-function vterm "vterm" (&optional arg))
+(declare-function ghostel "ghostel" (&optional arg))
+(declare-function ghostel-copy-mode "ghostel" (&optional sticky))
+(declare-function ghostel-yank "ghostel" ())
+(declare-function ghostel-send-key "ghostel" (key-name &optional mods))
+(declare-function ghostel-paste-string "ghostel" (string))
+(declare-function ghostel--rebuild-semi-char-keymap "ghostel" ())
+(declare-function ghostel-foreground-pid "ghostel" ())
+(declare-function ghostel--shell-pgid "ghostel" (fg))
+(declare-function ghostel--uri-at-pos "ghostel-links" (pos))
+(declare-function ghostel-open-link-at-point "ghostel-links" ())
 
 (defun my/open-terminal (&optional arg)
-  "Start a new `vterm' (`emacs-libvterm') buffer using the system default shell.
-Always creates an additional `vterm' buffer when one is already open, unless
-a numeric or string prefix ARG is passed directly to `vterm'."
+  "Start a new `ghostel' (`libghostty') buffer using the system default shell.
+Always creates an additional `ghostel' buffer when one is already open, unless
+a numeric prefix ARG is passed directly to `ghostel'."
   (interactive "P")
   (when (and my/auto-install-packages
-             (not (or (fboundp 'vterm) (locate-library "vterm"))))
+             (not (or (fboundp 'ghostel) (locate-library "ghostel"))))
     (my/ensure-packages))
-  (unless (or (fboundp 'vterm) (locate-library "vterm"))
+  (unless (or (fboundp 'ghostel) (locate-library "ghostel"))
     (user-error
-     "Package `vterm' is not installed (Linux/ChromeOS: `sudo apt install elpa-vterm'; macOS: `brew install cmake libvterm' then M-x my/ensure-packages)"))
+     "Package `ghostel' is not installed (run M-x my/ensure-packages to install from MELPA)"))
   (condition-case err
       (progn
-        (require 'vterm)
-        (vterm (or arg t)))
+        (require 'ghostel)
+        (ghostel (or arg t)))
     (error
      (user-error
-      "Failed to start `vterm': %s (Linux/ChromeOS: `sudo apt install elpa-vterm'; macOS: `brew install cmake libvterm')"
+      "Failed to start `ghostel': %s (try M-x ghostel-download-module)"
       (error-message-string err)))))
+
+(defalias 'my/open-ghostel #'my/open-terminal)
+
+(defun my/terminal-toggle-copy-mode ()
+  "Toggle output browsing/copy mode in the current `ghostel' buffer."
+  (interactive)
+  (if (derived-mode-p 'ghostel-mode)
+      (call-interactively #'ghostel-copy-mode)
+    (user-error "Switch to a `ghostel' buffer first")))
 
 (defun my/search-lines-in-buffer ()
   "Live-filter all non-empty lines in the current buffer and jump to selection."
@@ -701,7 +721,7 @@ a numeric or string prefix ARG is passed directly to `vterm'."
   "Record the current cursor location after an edit (across buffers)."
   (when (and (not (minibufferp))
              (eq (current-buffer) (window-buffer (selected-window)))
-             (not (derived-mode-p 'vterm-mode 'comint-mode 'dired-mode 'special-mode))
+             (not (derived-mode-p 'ghostel-mode 'comint-mode 'dired-mode 'special-mode))
              (or buffer-file-name
                  (not (string-match-p "^[ *]" (buffer-name)))))
     (setq my/edit-history
@@ -755,7 +775,7 @@ Repeating the command consecutively cycles through older edit locations."
         (not (string-prefix-p "*" name))
         (with-current-buffer buf
           (derived-mode-p 'dired-mode
-                          'vterm-mode
+                          'ghostel-mode
                           'my/agent-output-mode
                           'my/git-commit-view-mode
                           'grep-mode
@@ -842,334 +862,39 @@ files), and passive `*...*' system buffers last."
         (select-window new-win)))))
 
 ;;; ----------------------------------------------------------------------------
-;;; 6. Embedded Terminal Optimizations (vterm / libvterm)
+;;; 6. Embedded Terminal (ghostel / libghostty)
 ;;; ----------------------------------------------------------------------------
 
-;; Compile the C dynamic module automatically on platforms without a prebuilt
-;; system package (e.g., macOS via MELPA); must be set before loading `vterm'.
-(setq vterm-always-compile-module t
-      vterm-max-scrollback 10000
-      ;; Minimum interval (seconds) between coalesced redraws during bursts.
-      ;; `my/vterm-invalidate-around' redraws inline on the leading edge so
-      ;; 10 Hz TUI animations do not trigger a second timer redisplay cycle.
-      vterm-timer-delay 0.05
-      vterm-shell (my/default-shell))
-
-;; Exclude `vterm-mode' from `global-font-lock-mode' so `jit-lock-mode',
+;; Exclude `ghostel-mode' from `global-font-lock-mode' so `jit-lock-mode',
 ;; `jit-lock-after-change', and `jit-lock-force-redisplay' are never enabled
-;; in terminal buffers (vterm supplies explicit `font-lock-face' properties,
-;; which we keep active via buffer-local `char-property-alias-alist').
+;; in terminal buffers (`ghostel' supplies explicit `face' properties).
 (cond
  ((eq font-lock-global-modes t)
-  (setq font-lock-global-modes '(not vterm-mode)))
+  (setq font-lock-global-modes '(not ghostel-mode)))
  ((and (consp font-lock-global-modes)
        (eq (car font-lock-global-modes) 'not)
-       (not (memq 'vterm-mode font-lock-global-modes)))
+       (not (memq 'ghostel-mode font-lock-global-modes)))
   (setq font-lock-global-modes
-        (append font-lock-global-modes '(vterm-mode)))))
+        (append font-lock-global-modes '(ghostel-mode)))))
 
-(defcustom my/vterm-readable-colors t
-  "Darken low-contrast terminal text on light backgrounds (GUI and terminal).
-Default colors and the background follow the editor theme.  This also
-handles explicit 256-color and true-color text; dark backgrounds and
-inverse-video cells are left unchanged."
-  :type 'boolean
-  :group 'vterm)
+;; Automatically download the pre-built native module (.so on Linux/ChromeOS,
+;; .dylib on macOS Apple Silicon/Intel) on first launch without requiring Zig.
+(setq ghostel-module-auto-install 'download
+      ghostel-shell (my/default-shell))
 
-(defconst my/srgb-to-linear
-  (let ((vec (make-vector 256 0.0)))
-    (dotimes (i 256)
-      (let ((c (/ i 255.0)))
-        (aset vec i (if (<= c 0.04045)
-                        (/ c 12.92)
-                      (expt (/ (+ c 0.055) 1.055) 2.4)))))
-    vec)
-  "Precomputed sRGB byte (0..255) to linear luminance component lookup table.")
+(defvar ghostel-keymap-exceptions)
+(defvar ghostel-mode-map)
+(defvar ghostel-semi-char-mode-map)
+(defvar ghostel-readonly-mode-map)
+(defvar ghostel--term)
+(defvar ghostel--process)
+(defvar ghostel--pid)
 
-(defvar vterm-timer-delay)
-(defvar vterm--redraw-timer)
-(defvar vterm--redraw-immididately)
-
-(defvar-local my/vterm-bg-cache-hex nil)
-(defvar-local my/vterm-bg-cache-lum nil)
-(defvar-local my/vterm-fg-cache nil)
-(defvar-local my/vterm-color-cache nil)
-(defvar-local my/vterm-pending-redraw nil)
-(defvar-local my/vterm-last-redraw-time 0.0)
-
-(defun my/hex-byte (str idx)
-  "Parse two ASCII hex digits at IDX in STR into an integer 0..255."
-  (let ((hi (aref str idx))
-        (lo (aref str (1+ idx))))
-    (+ (ash (cond ((<= hi ?9) (- hi ?0))
-                  ((<= hi ?F) (- hi 55))
-                  (t (- hi 87)))
-            4)
-       (cond ((<= lo ?9) (- lo ?0))
-             ((<= lo ?F) (- lo 55))
-             (t (- lo 87))))))
-
-(defun my/vterm-parse-rgb255 (color)
-  "Parse COLOR into a list `(R G B)' of 0..255 integers, or nil."
-  (if (and (stringp color) (= (length color) 7) (= (aref color 0) ?#))
-      (list (my/hex-byte color 1)
-            (my/hex-byte color 3)
-            (my/hex-byte color 5))
-    (when (stringp color)
-      (require 'color)
-      (let ((rgb (color-name-to-rgb color)))
-        (when rgb
-          (list (round (* 255.0 (nth 0 rgb)))
-                (round (* 255.0 (nth 1 rgb)))
-                (round (* 255.0 (nth 2 rgb)))))))))
-
-(defun my/vterm-luminance-255 (r g b)
-  "Return WCAG relative luminance for 0..255 sRGB integers R, G, B."
-  (+ (* 0.2126 (aref my/srgb-to-linear r))
-     (* 0.7152 (aref my/srgb-to-linear g))
-     (* 0.0722 (aref my/srgb-to-linear b))))
-
-(defun my/vterm-darken-fg (fg bg-lum)
-  "Return darkened `#rrggbb' for FG on light BG-LUM, or nil if already readable."
-  (let ((rgb (my/vterm-parse-rgb255 fg)))
-    (when rgb
-      (let* ((r (nth 0 rgb))
-             (g (nth 1 rgb))
-             (b (nth 2 rgb))
-             (lum (my/vterm-luminance-255 r g b))
-             (max-lum (- (/ (+ bg-lum 0.05) 4.5) 0.05)))
-        (when (and (> max-lum 0.0) (> lum max-lum))
-          ;; Estimate gamma-adjusted scale directly, then refine in 0..2 steps.
-          (let* ((scale (expt (/ max-lum (max lum 0.0001)) 0.45))
-                 (nr (min 255 (max 0 (floor (* r scale)))))
-                 (ng (min 255 (max 0 (floor (* g scale)))))
-                 (nb (min 255 (max 0 (floor (* b scale))))))
-            (while (and (> (my/vterm-luminance-255 nr ng nb) max-lum)
-                        (> (+ nr ng nb) 0))
-              (setq nr (floor (* nr 0.9))
-                    ng (floor (* ng 0.9))
-                    nb (floor (* nb 0.9))))
-            (format "#%02x%02x%02x" nr ng nb)))))))
-
-(defun my/vterm-refresh-bg-cache (&optional frame)
-  "Refresh cached light-background state once per redraw for FRAME."
-  (if (not my/vterm-readable-colors)
-      (setq my/vterm-bg-cache-hex nil
-            my/vterm-bg-cache-lum nil)
-    (let ((bg (face-background 'default frame t)))
-      (unless (equal bg my/vterm-bg-cache-hex)
-        (setq my/vterm-bg-cache-hex bg)
-        (let* ((rgb (and (stringp bg) (my/vterm-parse-rgb255 bg)))
-               (lum (and rgb (my/vterm-luminance-255 (nth 0 rgb) (nth 1 rgb) (nth 2 rgb)))))
-          (setq my/vterm-bg-cache-lum (and lum (> lum 0.5) lum)))
-        (when my/vterm-fg-cache
-          (clrhash my/vterm-fg-cache))))))
-
-(defun my/vterm-readable-content (content)
-  "Adjust low-contrast foreground faces in vterm's inserted CONTENT."
-  (if (not my/vterm-bg-cache-lum)
-      content
-    (let ((bg-hex my/vterm-bg-cache-hex)
-          (bg-lum my/vterm-bg-cache-lum)
-          (fg-cache (or my/vterm-fg-cache
-                        (setq my/vterm-fg-cache (make-hash-table :test #'equal)))))
-      (dolist (text content)
-        (when (stringp text)
-          (let ((len (length text))
-                (pos 0))
-            (while (< pos len)
-              (let* ((end (next-single-property-change pos 'font-lock-face text len))
-                     (face (get-text-property pos 'font-lock-face text)))
-                (when (consp face)
-                  (let ((fg (plist-get face :foreground)))
-                    (when (and (stringp fg)
-                               (not (string= fg "unspecified-fg"))
-                               (not (plist-get face :inverse-video)))
-                      (let* ((bg (plist-get face :background))
-                             (default-bg-p (or (null bg)
-                                               (string= bg "unspecified-bg")
-                                               (string= bg bg-hex)))
-                             (dark
-                              (if default-bg-p
-                                  (let ((cached (gethash fg fg-cache :miss)))
-                                    (if (not (eq cached :miss))
-                                        cached
-                                      (when (> (hash-table-count fg-cache) 4096)
-                                        (clrhash fg-cache))
-                                      (puthash fg (my/vterm-darken-fg fg bg-lum) fg-cache)))
-                                (let* ((cc (or my/vterm-color-cache
-                                               (setq my/vterm-color-cache
-                                                     (make-hash-table :test #'equal))))
-                                       (key (cons fg bg))
-                                       (cached (gethash key cc :miss)))
-                                  (if (not (eq cached :miss))
-                                      cached
-                                    (when (> (hash-table-count cc) 2048)
-                                      (clrhash cc))
-                                    (let* ((brgb (my/vterm-parse-rgb255 bg))
-                                           (blum (and brgb (my/vterm-luminance-255
-                                                            (nth 0 brgb) (nth 1 brgb) (nth 2 brgb)))))
-                                      (puthash key
-                                               (and blum (> blum 0.5)
-                                                    (my/vterm-darken-fg fg blum))
-                                               cc)))))))
-                        (when dark
-                          (put-text-property pos end 'font-lock-face
-                                             (plist-put (copy-sequence face) :foreground dark)
-                                             text))))))
-                (setq pos end))))))
-      content)))
-
-(defun my/vterm-invalidate-around (_orig-fn)
-  "Coalesce `vterm' redraws with leading-edge inline updates and hidden-buffer skipping.
-When a visible `vterm' buffer has not redrawn within `vterm-timer-delay',
-redraw inline inside `vterm--filter' instead of arming a separate timer.
-This eliminates a redundant redisplay cycle per TUI animation tick while
-still batching high-rate output bursts with a single trailing timer."
-  (let ((windows (get-buffer-window-list (current-buffer) nil t)))
-    (if (or (bound-and-true-p vterm-copy-mode) (null windows))
-        (progn
-          (when (timerp vterm--redraw-timer)
-            (cancel-timer vterm--redraw-timer))
-          (setq vterm--redraw-timer nil
-                my/vterm-pending-redraw t))
-      (let* ((now (float-time))
-             (delay vterm-timer-delay)
-             (elapsed (- now my/vterm-last-redraw-time)))
-        (if (or vterm--redraw-immididately
-                (null delay)
-                (>= elapsed delay))
-            (progn
-              (when (timerp vterm--redraw-timer)
-                (cancel-timer vterm--redraw-timer)
-                (setq vterm--redraw-timer nil))
-              (setq vterm--redraw-immididately nil
-                    my/vterm-last-redraw-time now)
-              (vterm--delayed-redraw (current-buffer)))
-          (unless vterm--redraw-timer
-            (setq vterm--redraw-timer
-                  (run-with-timer (max 0.01 (- delay elapsed)) nil
-                                  #'vterm--delayed-redraw (current-buffer)))))))))
-
-(defun my/vterm-delayed-redraw-around (orig-fn buffer)
-  "Defer redraws while copying or hidden; refresh light-bg cache before drawing."
-  (when (buffer-live-p buffer)
-    (let ((windows (get-buffer-window-list buffer nil t)))
-      (with-current-buffer buffer
-        (if (or (bound-and-true-p vterm-copy-mode) (null windows))
-            (progn
-              (when (timerp vterm--redraw-timer)
-                (cancel-timer vterm--redraw-timer))
-              (setq vterm--redraw-timer nil
-                    my/vterm-pending-redraw t))
-          (setq my/vterm-pending-redraw nil
-                my/vterm-last-redraw-time (float-time))
-          (my/vterm-refresh-bg-cache (window-frame (car windows)))
-          (funcall orig-fn buffer))))))
-
-(defun my/vterm-flush-visible-redraws (&optional frame)
-  "Immediately redraw any newly visible `vterm' buffers that deferred redraws."
-  (when (fboundp 'vterm--delayed-redraw)
-    (dolist (win (window-list frame 'no-minibuf))
-      (let ((buf (window-buffer win)))
-        (when (and (buffer-live-p buf)
-                   (buffer-local-value 'my/vterm-pending-redraw buf))
-          (vterm--delayed-redraw buf))))))
-
-(defun my/vterm-flush-before-copy-mode (&rest _args)
-  "Flush pending output and cancel redraw timers before entering copy mode.
-Do not redraw when leaving copy mode: its text and point must stay frozen
-until vterm has restored its live terminal state."
-  (unless (bound-and-true-p vterm-copy-mode)
-    (when (timerp vterm--redraw-timer)
-      (cancel-timer vterm--redraw-timer)
-      (setq vterm--redraw-timer nil
-            my/vterm-pending-redraw t))
-    (when (and my/vterm-pending-redraw (fboundp 'vterm--delayed-redraw))
-      (vterm--delayed-redraw (current-buffer)))))
-
-(defvar-local my/vterm-copy-cursor-type nil)
-(defvar-local my/vterm-copy-cursor-saved-p nil)
-
-(defun my/vterm-flush-after-copy-mode ()
-  "Show a browsing cursor in copy mode; restore it and flush output on exit.
-TUIs such as Pi hide the terminal cursor.  GUI Emacs must show its own
-cursor while browsing, otherwise point moves but navigation is invisible."
-  (if (bound-and-true-p vterm-copy-mode)
-      (progn
-        (unless my/vterm-copy-cursor-saved-p
-          (setq my/vterm-copy-cursor-type cursor-type
-                my/vterm-copy-cursor-saved-p t))
-        (setq-local cursor-type 'box))
-    (when my/vterm-copy-cursor-saved-p
-      (setq-local cursor-type my/vterm-copy-cursor-type)
-      (setq my/vterm-copy-cursor-saved-p nil))
-    (when (and my/vterm-pending-redraw
-               (fboundp 'vterm--delayed-redraw))
-      (vterm--delayed-redraw (current-buffer)))))
-
-(defun my/vterm-byte-compile-helpers ()
-  "Byte-compile `vterm' hot-path color and redraw helpers when `vterm' is loaded."
-  (require 'bytecomp)
-  (let ((byte-compile-warnings nil))
-    (dolist (fn '(my/hex-byte
-                  my/vterm-parse-rgb255
-                  my/vterm-luminance-255
-                  my/vterm-darken-fg
-                  my/vterm-refresh-bg-cache
-                  my/vterm-readable-content
-                  my/vterm-invalidate-around
-                  my/vterm-delayed-redraw-around))
-      (unless (byte-code-function-p (symbol-function fn))
-        (byte-compile fn)))))
-
-;; Disable line numbers, line highlight, scroll margin, edit-history hooks,
-;; mode-line line/col scanning, paren matching, and bidi scanning inside vterm
-;; buffers so animated TUI applications (e.g., agy) stay fast and render cleanly.
-;; Also intercept GUI drag-and-drop to insert file paths.
-(defun my/vterm-dnd-file (uri _action)
-  "Insert a dragged file's path into the current `vterm' buffer instead of opening it."
-  (let ((file (dnd-get-local-file-name uri t)))
-    (when (and file (derived-mode-p 'vterm-mode))
-      (vterm-send-string (concat (shell-quote-argument file) " "))
-      'private)))
-
-(defun my/setup-vterm-buffer ()
-  "Configure terminal font, editor overlays, and file drop in `vterm' buffers."
-  (when (and (eq system-type 'darwin) (display-graphic-p))
-    (buffer-face-set '(:family "Menlo")))
-  (when (bound-and-true-p font-lock-mode)
-    (font-lock-mode -1))
-  (when (fboundp 'jit-lock-mode)
-    (jit-lock-mode nil))
-  ;; Keep vterm's `font-lock-face' text properties rendering with `font-lock-mode' off.
-  (setq-local char-property-alias-alist '((face font-lock-face)))
-  (display-line-numbers-mode -1)
-  (setq-local global-hl-line-mode nil)
-  (setq-local line-number-mode nil)
-  (setq-local column-number-mode nil)
-  (setq-local after-change-functions nil)
-  (setq-local cursor-in-non-selected-windows nil)
-  (when (fboundp 'show-paren-local-mode)
-    (show-paren-local-mode -1))
-  (setq-local scroll-margin 0)
-  ;; `vterm' wraps lines itself via `vterm-line-wrap' fake newlines; keeping
-  ;; `truncate-lines' non-nil avoids costly soft-wrap scans on every `recenter'.
-  (setq-local truncate-lines t)
-  (setq-local bidi-paragraph-direction 'left-to-right)
-  (setq-local bidi-inhibit-bpa t)
-  (setq-local dnd-protocol-alist
-              (cons '("^file:" . my/vterm-dnd-file)
-                    (bound-and-true-p dnd-protocol-alist))))
-
-(add-hook 'vterm-mode-hook #'my/setup-vterm-buffer)
-(add-hook 'window-buffer-change-functions #'my/vterm-flush-visible-redraws)
-
-;; Smart clipboard paste for `vterm' (text + images for agy / codex):
+;; Smart clipboard paste for `ghostel' (text + images for agy / codex):
 ;; Modern TUIs (`agy', `codex') read images directly from the system clipboard
 ;; when they receive literal Ctrl+v (`0x16'). Because `cua-mode' intercepts
-;; `C-v' globally, remap `cua-paste' and `yank' inside `vterm-mode' to forward
-;; literal Ctrl+v when the clipboard holds an image, and call `vterm-yank'
+;; `C-v' globally, remap `cua-paste' and `yank' inside `ghostel-mode' to forward
+;; literal Ctrl+v when the clipboard holds an image, and call `ghostel-yank'
 ;; when it holds text.
 (defun my/clipboard-has-image-p ()
   "Return non-nil if the system clipboard currently holds image data."
@@ -1190,34 +915,34 @@ cursor while browsing, otherwise point moves but navigation is invisible."
                (not (string-match-p "^text/plain" types)))))))
    (t nil)))
 
-(defun my/vterm-smart-paste (&optional arg)
-  "Paste into `vterm': forward Ctrl+v for clipboard images, else `vterm-yank' text."
+(defun my/ghostel-smart-paste (&optional _arg)
+  "Paste into `ghostel': forward Ctrl+v for clipboard images, else `ghostel-yank'."
   (interactive "P")
   (if (my/clipboard-has-image-p)
-      (vterm-send-key "v" nil nil t)
-    (vterm-yank arg)))
+      (ghostel-send-key "v" "ctrl")
+    (ghostel-yank)))
 
-(defun my/cua-paste-in-vterm (original &rest args)
-  "Route CUA paste to the terminal without inserting into its read-only buffer."
-  (if (and (derived-mode-p 'vterm-mode)
-           (not (bound-and-true-p vterm-copy-mode)))
-      (apply #'my/vterm-smart-paste args)
+(defun my/cua-paste-in-terminal (original &rest args)
+  "Route CUA paste to the active `ghostel' terminal without inserting into its buffer."
+  (if (derived-mode-p 'ghostel-mode)
+      (apply #'my/ghostel-smart-paste args)
     (apply original args)))
 
 (with-eval-after-load 'cua-base
-  (advice-add 'cua-paste :around #'my/cua-paste-in-vterm))
+  (advice-add 'cua-paste :around #'my/cua-paste-in-terminal))
 
-(defun my/vterm-paste-clipboard-image-path ()
-  "Save the current clipboard image to a temporary PNG and insert its path into `vterm'."
+(defun my/terminal-paste-clipboard-image-path ()
+  "Save the current clipboard image to a temporary PNG and insert its path into `ghostel'."
   (interactive)
-  (unless (derived-mode-p 'vterm-mode)
-    (user-error "Switch to a `vterm' buffer first"))
+  (unless (derived-mode-p 'ghostel-mode)
+    (user-error "Switch to a `ghostel' buffer first"))
   (let ((out-file (expand-file-name
-                   (format "vterm-clipboard-%s.png"
+                   (format "terminal-clipboard-%s.png"
                            (format-time-string "%Y%m%d-%H%M%S"))
                    temporary-file-directory)))
     (cond
      ((and (eq system-type 'darwin) (executable-find "osascript"))
+      (require 'json)
       (let* ((jxa (concat
                    "ObjC.import('AppKit');"
                    "var pb = $.NSPasteboard.generalPasteboard;"
@@ -1237,73 +962,56 @@ cursor while browsing, otherwise point moves but navigation is invisible."
           (user-error "No PNG image found on Wayland clipboard"))))
      (t
       (user-error "Clipboard image export requires macOS (`osascript') or Wayland (`wl-paste')")))
-    (vterm-send-string (concat (shell-quote-argument out-file) " "))
+    (ghostel-paste-string (concat (shell-quote-argument out-file) " "))
     (message "Inserted clipboard image path: %s" out-file)))
 
-;; Terminal Emacs (`-nw') bare-ESC fix for `vterm':
-;; In terminal Emacs, pressing ESC sends raw byte 0x1b (`\e'), which normally
-;; triggers the Meta prefix map (and pops up `which-key') instead of sending
-;; ESC to TUI apps like `agy'. Move `input-decode-map's `\e' map (arrows,
-;; F-keys, mouse, bracketed paste) into `local-function-key-map' and decode a
-;; lone ESC (no follow-up byte within 30ms) as `<escape>' inside `vterm-mode'.
-(defun my/vterm-tty-esc-decode (_prompt)
-  "Decode a lone ESC keypress in terminal Emacs as `<escape>' inside `vterm-mode'."
-  (if (and (derived-mode-p 'vterm-mode)
-           (not (bound-and-true-p vterm-copy-mode)))
-      (let ((ev (read-event nil nil 0.03)))
-        (if ev
-            (progn
-              (push ev unread-command-events)
-              "\e")
-          [escape]))
-    "\e"))
+(defun my/setup-ghostel-buffer ()
+  "Configure editor overlays and performance settings in `ghostel' buffers.
+Keep `after-change-functions' intact because `ghostel' relies on its
+buffer-local insert-forwarding hook."
+  (display-line-numbers-mode -1)
+  (setq-local line-number-mode nil)
+  (setq-local column-number-mode nil)
+  (setq-local cursor-in-non-selected-windows nil)
+  (when (fboundp 'show-paren-local-mode)
+    (show-paren-local-mode -1))
+  (setq-local bidi-paragraph-direction 'left-to-right)
+  (setq-local bidi-inhibit-bpa t))
 
-(defun my/install-vterm-tty-esc-decoder (&optional frame)
-  "Install bare-ESC decoding for `vterm' on terminal frames without breaking escape sequences."
-  (with-selected-frame (or frame (selected-frame))
-    (unless (display-graphic-p)
-      (let ((orig-esc (lookup-key input-decode-map "\e")))
-        (when (keymapp orig-esc)
-          (let ((existing (lookup-key local-function-key-map "\e")))
-            (define-key local-function-key-map "\e"
-              (if (keymapp existing)
-                  (make-composed-keymap (list orig-esc existing))
-                orig-esc)))
-          (define-key input-decode-map "\e" #'my/vterm-tty-esc-decode))))))
+(add-hook 'ghostel-mode-hook #'my/setup-ghostel-buffer)
 
-(add-hook 'tty-setup-hook #'my/install-vterm-tty-esc-decoder 90)
-(add-hook 'emacs-startup-hook #'my/install-vterm-tty-esc-decoder 90)
-(add-hook 'after-make-frame-functions #'my/install-vterm-tty-esc-decoder 90)
-
-;; Allow direct buffer, tab, close, paste, and explorer shortcuts from inside vterm:
-(with-eval-after-load 'vterm
-  (my/vterm-byte-compile-helpers)
-  (advice-add 'vterm--invalidate :around #'my/vterm-invalidate-around)
-  (advice-add 'vterm--delayed-redraw :around #'my/vterm-delayed-redraw-around)
-  (advice-add 'vterm-copy-mode :before #'my/vterm-flush-before-copy-mode)
-  (add-hook 'vterm-copy-mode-hook #'my/vterm-flush-after-copy-mode)
-  (advice-add 'vterm--insert :filter-args #'my/vterm-readable-content)
-  (add-to-list 'vterm-keymap-exceptions "M-m")
-  (add-to-list 'vterm-keymap-exceptions "C-e")
-  (add-to-list 'vterm-keymap-exceptions "C-w")
-  (keymap-set vterm-mode-map "<escape>" #'vterm-send-escape)
-  (keymap-set vterm-mode-map "<remap> <cua-paste>" #'my/vterm-smart-paste)
-  (keymap-set vterm-mode-map "<remap> <yank>" #'my/vterm-smart-paste)
+;; Allow direct palette, buffer, tab, close, paste, file-at-point, copy-mode,
+;; and explorer shortcuts from inside ghostel:
+(with-eval-after-load 'ghostel
+  (when (and (eq system-type 'darwin) (display-graphic-p))
+    (set-face-attribute 'ghostel-default nil :family "Menlo"))
+  (dolist (key '("M-m" "C-e" "C-w" "<f2>" "<f3>" "<f5>" "<f6>" "<f7>"))
+    (add-to-list 'ghostel-keymap-exceptions key))
   (when (eq system-type 'darwin)
-    (keymap-set vterm-mode-map "s-v" #'my/vterm-smart-paste))
-  (keymap-set vterm-mode-map "M-m" #'my/commands)
-  (keymap-set vterm-copy-mode-map "M-m" #'my/commands)
-  (keymap-set vterm-mode-map "C-e" #'my/switch-buffer-or-recent)
-  (keymap-set vterm-copy-mode-map "C-e" #'my/switch-buffer-or-recent)
-  (keymap-set vterm-mode-map "C-w" #'kill-current-buffer)
-  (keymap-set vterm-copy-mode-map "C-w" #'kill-current-buffer)
-  (keymap-set vterm-mode-map "<f2>" #'my/toggle-file-explorer)
-  (keymap-set vterm-mode-map "<f3>" #'my/open-file-or-definition)
-  (keymap-set vterm-copy-mode-map "<f3>" #'my/open-file-or-definition)
-  (keymap-set vterm-mode-map "<f7>" #'vterm-copy-mode)
-  (keymap-set vterm-copy-mode-map "<f7>" #'vterm-copy-mode)
-  (keymap-set vterm-mode-map "<f5>" #'tab-line-switch-to-prev-tab)
-  (keymap-set vterm-mode-map "<f6>" #'tab-line-switch-to-next-tab))
+    (add-to-list 'ghostel-keymap-exceptions "s-v"))
+  (ghostel--rebuild-semi-char-keymap)
+  (keymap-set ghostel-mode-map "M-m" #'my/commands)
+  (keymap-set ghostel-mode-map "C-e" #'my/switch-buffer-or-recent)
+  (keymap-set ghostel-mode-map "C-w" #'kill-current-buffer)
+  (keymap-set ghostel-mode-map "<f2>" #'my/toggle-file-explorer)
+  (keymap-set ghostel-mode-map "<f3>" #'my/open-file-or-definition)
+  (keymap-set ghostel-mode-map "<f5>" #'tab-line-switch-to-prev-tab)
+  (keymap-set ghostel-mode-map "<f6>" #'tab-line-switch-to-next-tab)
+  (keymap-set ghostel-mode-map "<f7>" #'ghostel-copy-mode)
+  (keymap-set ghostel-mode-map "<remap> <cua-paste>" #'my/ghostel-smart-paste)
+  (keymap-set ghostel-mode-map "<remap> <yank>" #'my/ghostel-smart-paste)
+  (keymap-set ghostel-semi-char-mode-map "<remap> <cua-paste>" #'my/ghostel-smart-paste)
+  (keymap-set ghostel-semi-char-mode-map "<remap> <yank>" #'my/ghostel-smart-paste)
+  ;; `ghostel-readonly-mode-map' binds C-e/C-w/yank directly; override so
+  ;; Eclipse buffer switching, closing, and smart paste stay consistent.
+  (keymap-set ghostel-readonly-mode-map "C-e" #'my/switch-buffer-or-recent)
+  (keymap-set ghostel-readonly-mode-map "C-w" #'kill-current-buffer)
+  (keymap-set ghostel-readonly-mode-map "<remap> <cua-paste>" #'my/ghostel-smart-paste)
+  (keymap-set ghostel-readonly-mode-map "<remap> <yank>" #'my/ghostel-smart-paste)
+  (when (eq system-type 'darwin)
+    (keymap-set ghostel-mode-map "s-v" #'my/ghostel-smart-paste)
+    (keymap-set ghostel-semi-char-mode-map "s-v" #'my/ghostel-smart-paste)
+    (keymap-set ghostel-readonly-mode-map "s-v" #'my/ghostel-smart-paste)))
 
 ;;; ----------------------------------------------------------------------------
 ;;; 7. Eclipse Keyboard Shortcuts (terminal-safe & GUI-compatible)
@@ -1355,11 +1063,11 @@ cursor while browsing, otherwise point moves but navigation is invisible."
   (package-initialize)
   (my/apply-theme))
 
-(defvar my/required-packages '(doom-themes vdiff vterm)
+(defvar my/required-packages '(doom-themes vdiff ghostel)
   "ELPA/MELPA packages installed automatically on new machines.")
 
 (defcustom my/auto-install-packages t
-  "Whether to install missing packages automatically at startup or when opening vterm."
+  "Whether to install missing packages automatically at startup or when opening a terminal."
   :type 'boolean
   :group 'package)
 
@@ -1482,35 +1190,50 @@ Degrades gracefully without aborting startup if the machine is offline."
       (require 'vdiff)
       (vdiff-buffers parent-buf commit-buf nil nil t t))))
 
-(defun my/vterm-working-directory ()
-  "Return the live terminal process directory, or its tracked directory."
-  (let* ((process (get-buffer-process (current-buffer)))
-         (pid (and process (process-live-p process) (process-id process)))
-         (directory
-          (and pid (not (file-remote-p default-directory))
-               (ignore-errors
-                 (cond
-                  ((eq system-type 'gnu/linux)
-                   (file-symlink-p (format "/proc/%d/cwd" pid)))
-                  ((eq system-type 'darwin)
-                   (with-temp-buffer
-                     (when (zerop (call-process "lsof" nil t nil
-                                               "-a" "-p" (number-to-string pid)
-                                               "-d" "cwd" "-Fn"))
-                       (goto-char (point-min))
-                       (when (re-search-forward "^n\\(.+\\)$" nil t)
-                         (match-string-no-properties 1))))))))))
-    (or (and directory (file-directory-p directory)
-             (file-name-as-directory directory))
-        (and (fboundp 'vterm--get-pwd)
-             (ignore-errors (vterm--get-pwd)))
+(defun my/process-working-directory (pid)
+  "Return the live working directory for OS process PID, or nil."
+  (when (and pid (not (file-remote-p default-directory)))
+    (let ((directory
+           (ignore-errors
+             (cond
+              ((eq system-type 'gnu/linux)
+               (file-symlink-p (format "/proc/%d/cwd" pid)))
+              ((eq system-type 'darwin)
+               (with-temp-buffer
+                 (when (zerop (call-process "lsof" nil t nil
+                                            "-a" "-p" (number-to-string pid)
+                                            "-d" "cwd" "-Fn"))
+                   (goto-char (point-min))
+                   (when (re-search-forward "^n\\(.+\\)$" nil t)
+                     (match-string-no-properties 1)))))))))
+      (when (and directory (file-directory-p directory))
+        (file-name-as-directory directory)))))
+
+(defun my/ghostel-working-directory ()
+  "Return the live `ghostel' process directory, or its OSC 7 `default-directory'.
+Prefers the PTY foreground process and forked shell PGID (important on macOS,
+where `ghostel-macos-login-shell' wraps the shell under `login(1)' so
+`ghostel--pid' is `login' rather than the interactive shell)."
+  (let* ((process (or (bound-and-true-p ghostel--process)
+                      (get-buffer-process (current-buffer))))
+         (fg-pid (and (fboundp 'ghostel-foreground-pid)
+                      (ignore-errors (ghostel-foreground-pid))))
+         (shell-pid (and (integerp fg-pid)
+                         (fboundp 'ghostel--shell-pgid)
+                         (ignore-errors (ghostel--shell-pgid fg-pid))))
+         (root-pid (or (and (integerp (bound-and-true-p ghostel--pid))
+                            ghostel--pid)
+                       (and process (process-live-p process) (process-id process))))
+         (pids (cl-delete-duplicates
+                (cl-remove-if-not #'integerp (list fg-pid shell-pid root-pid)))))
+    (or (cl-some #'my/process-working-directory pids)
         default-directory)))
 
 (defun my/git-repo-root ()
   "Return the Git repository root for the current buffer (file, Dired, etc.)."
   (let* ((start-dir (cond
-                     ((derived-mode-p 'vterm-mode)
-                      (my/vterm-working-directory))
+                     ((derived-mode-p 'ghostel-mode)
+                      (my/ghostel-working-directory))
                      ((and (derived-mode-p 'dired-mode)
                            (fboundp 'dired-current-directory))
                       (dired-current-directory))
@@ -1935,30 +1658,31 @@ to skip the target picker. Pass prefix arg C-u Alt+a to always choose.")
           (plist-get ctx :lang)
           (plist-get ctx :text)))
 
+(defun my/agent-terminal-live-p (buf)
+  "Return non-nil if BUF is a live `ghostel' buffer with a running process."
+  (and (buffer-live-p buf)
+       (with-current-buffer buf
+         (and (derived-mode-p 'ghostel-mode)
+              (let ((proc (or (bound-and-true-p ghostel--process)
+                              (get-buffer-process buf))))
+                (and (bound-and-true-p ghostel--term)
+                     proc (process-live-p proc)))))))
+
 (defun my/agent-terminal-buffers ()
-  "Return live `vterm' buffers with active processes."
-  (cl-remove-if-not
-   (lambda (buf)
-     (and (buffer-live-p buf)
-          (get-buffer-process buf)
-          (with-current-buffer buf
-            (derived-mode-p 'vterm-mode))))
-   (buffer-list)))
+  "Return live `ghostel' buffers with active processes."
+  (cl-remove-if-not #'my/agent-terminal-live-p (buffer-list)))
 
 (defun my/agent-send-to-terminal (buf text)
-  "Inject TEXT into live `vterm' buffer BUF using bracketed paste and submit it."
-  (unless (and (buffer-live-p buf) (get-buffer-process buf))
+  "Inject TEXT into live `ghostel' buffer BUF using bracketed paste and submit it."
+  (unless (my/agent-terminal-live-p buf)
     (user-error "Terminal buffer %s is no longer running" (buffer-name buf)))
   (with-current-buffer buf
-    (unless (derived-mode-p 'vterm-mode)
-      (user-error "Unsupported terminal mode in %s" (buffer-name buf)))
-    (vterm-send-string text t)
+    (ghostel-paste-string text)
     (run-at-time 0.15 nil
                  (lambda (target-buf)
-                   (when (and (buffer-live-p target-buf)
-                              (get-buffer-process target-buf))
+                   (when (my/agent-terminal-live-p target-buf)
                      (with-current-buffer target-buf
-                       (vterm-send-return))))
+                       (ghostel-send-key "return"))))
                  buf))
   (display-buffer buf)
   (message "Sent prompt to live terminal %s." (buffer-name buf)))
@@ -2092,7 +1816,7 @@ to skip the target picker. Pass prefix arg C-u Alt+a to always choose.")
 
 (defun my/agent-send-prompt (&optional choose-target)
   "Ask for a prompt, attach the selected region (or current line), and send to an agent.
-Supports injecting directly into a running `vterm' buffer or continuing a
+Supports injecting directly into a running `ghostel' buffer or continuing a
 session via `agy' or `codex' CLI.
 Pass prefix arg C-u (CHOOSE-TARGET) to always open the target picker."
   (interactive "P")
@@ -2158,7 +1882,7 @@ Pass prefix arg C-u (CHOOSE-TARGET) to always open the target picker."
 
 (defvar my/command-list
   '(;; AI Agents (agy / codex)
-    ("Agent: Send prompt + selection/line (agy / codex / vterm)"   . my/agent-send-prompt)
+    ("Agent: Send prompt + selection/line (agy / codex / ghostel)" . my/agent-send-prompt)
     ;; Git & vdiff (centralized under Alt+m so no extra global shortcuts are needed)
     ("Git (Repo): Changed files (status) -> HEAD vs. working tree" . my/vdiff-git-status)
     ("Git (Branch): All commits -> details & files -> diff"        . my/vdiff-git-branch-history)
@@ -2167,9 +1891,9 @@ Pass prefix arg C-u (CHOOSE-TARGET) to always open the target picker."
     ("vdiff: Compare two files"                                    . vdiff-files)
     ("vdiff: Compare two open buffers"                             . vdiff-buffers)
     ;; Terminal
-    ("Terminal: Open terminal (vterm)"                             . my/open-terminal)
-    ("Terminal: Toggle output browsing/copy mode (vterm)"          . vterm-copy-mode)
-    ("Terminal: Paste clipboard image as temp file path (vterm)"   . my/vterm-paste-clipboard-image-path)
+    ("Terminal: Open terminal (ghostel)"                           . my/open-terminal)
+    ("Terminal: Toggle output browsing/copy mode (ghostel)"        . my/terminal-toggle-copy-mode)
+    ("Terminal: Paste clipboard image as temp file path"           . my/terminal-paste-clipboard-image-path)
     ;; Files & Explorer
     ("Files: Toggle file explorer sidebar"                         . my/toggle-file-explorer)
     ("Files: Find resource in project/directory"                   . my/eclipse-open-resource)
