@@ -79,7 +79,8 @@
 ;;;   Alt+a             Send prompt + selected region (or current line) to a
 ;;;                     running agent (live vterm TUI, `agy', or `codex')
 ;;;                     (C-u Alt+a = always show target picker)
-;;;   Alt+m             Choose "Terminal: Open terminal (vterm)"
+;;;   Alt+m             Choose "Terminal: Open terminal (vterm)" (always opens
+;;;                     a new buffer when a vterm buffer is already open)
 ;;;
 ;;;   Using Emacs shortcuts inside vterm (libvterm):
 ;;;     Alt+m           Open the command palette directly from vterm.
@@ -634,9 +635,13 @@ with depth and count limits. Pass prefix arg C-u Alt+o to pick the root dir."
       (and (file-executable-p "/bin/zsh") "/bin/zsh")
       "/bin/bash"))
 
-(defun my/open-terminal ()
-  "Start `vterm' (`emacs-libvterm') using the system default shell."
-  (interactive)
+(declare-function vterm "vterm" (&optional arg))
+
+(defun my/open-terminal (&optional arg)
+  "Start a new `vterm' (`emacs-libvterm') buffer using the system default shell.
+Always creates an additional `vterm' buffer when one is already open, unless
+a numeric or string prefix ARG is passed directly to `vterm'."
+  (interactive "P")
   (when (and my/auto-install-packages
              (not (or (fboundp 'vterm) (locate-library "vterm"))))
     (my/ensure-packages))
@@ -646,7 +651,7 @@ with depth and count limits. Pass prefix arg C-u Alt+o to pick the root dir."
   (condition-case err
       (progn
         (require 'vterm)
-        (call-interactively #'vterm))
+        (vterm (or arg t)))
     (error
      (user-error
       "Failed to start `vterm': %s (Linux/ChromeOS: `sudo apt install elpa-vterm'; macOS: `brew install cmake libvterm')"
