@@ -1099,7 +1099,9 @@ Degrades gracefully without aborting startup if the machine is offline."
     (when missing
       (condition-case err
           (progn
-            (unless package-archive-contents
+            ;; Cached metadata may predate a newly added archive (e.g. MELPA).
+            (unless (cl-every (lambda (pkg) (assq pkg package-archive-contents))
+                              missing)
               (message "Refreshing package archives (ELPA/MELPA)...")
               (package-refresh-contents))
             (dolist (pkg missing)
@@ -1109,7 +1111,7 @@ Degrades gracefully without aborting startup if the machine is offline."
               (my/apply-theme))
             (message "All required packages installed."))
         (error
-         (message "Auto-install failed (offline?): %s — retry later with M-x my/ensure-packages"
+         (message "Package auto-install failed: %s — retry later with M-x my/ensure-packages"
                   (error-message-string err)))))))
 
 ;; Auto-install missing packages on interactive startup
