@@ -340,6 +340,19 @@ on Emacs 29) if `doom-one-light' is not installed yet."
 (when (and (eq system-type 'darwin) (display-graphic-p))
   (set-face-attribute 'default nil :font "JetBrains Mono Medium" :height 120))
 
+;; Preserve the Windows font setting from the previous ~/.emacs.
+(when (and (eq system-type 'windows-nt) (display-graphic-p))
+  (set-face-attribute 'default nil :font "JetBrains Mono Medium-9"))
+
+;; Use Emacs's own conspicuous, steady cursor on Windows.  The previous
+;; ~/.emacs explicitly disabled Windows's system caret; leaving it enabled can
+;; make the cursor disappear in GUI frames.  A four-pixel box is also easier to
+;; spot than the one-pixel default.
+(when (eq system-type 'windows-nt)
+  (setq w32-use-visible-system-caret nil
+        visible-cursor t)
+  (setq-default cursor-type '(box . 4)))
+
 ;; Menu bar (F10, mouse, or macOS menu bar) & clickable file tabs on top
 (menu-bar-mode 1)
 (when (fboundp 'global-tab-line-mode)
