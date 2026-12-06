@@ -1141,6 +1141,15 @@ Degrades gracefully without aborting startup if the machine is offline."
   (setq vdiff-diff-algorithm 'git-diff
         vdiff-disable-folding t
         vdiff-auto-refine t)            ; highlight word-level deltas inside changed lines
+  ;; `doom-one-light' gives `diff-changed' the normal buffer background,
+  ;; making vdiff change hunks invisible.  Give all delta kinds distinct,
+  ;; readable backgrounds while retaining the buffer's syntax foregrounds.
+  (set-face-attribute 'vdiff-addition-face nil :background "#d9f2d9" :extend t)
+  (set-face-attribute 'vdiff-change-face nil :background "#e8ddff" :extend t)
+  (set-face-attribute 'vdiff-subtraction-face nil :background "#ffe0e0" :extend t)
+  (set-face-attribute 'vdiff-subtraction-fringe-face nil :background "#ffe0e0")
+  (set-face-attribute 'vdiff-refine-added nil :background "#bde5bd")
+  (set-face-attribute 'vdiff-refine-changed nil :background "#d5c2f2")
   (keymap-set vdiff-mode-map "C-c" vdiff-mode-prefix-map)
   (keymap-set vdiff-mode-map "<f8>" #'vdiff-hydra/body)
   (advice-add 'vdiff-buffers :after #'my/vdiff-open-hydra))
