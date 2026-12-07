@@ -322,18 +322,27 @@
 ;;; 4. Eclipse-style Appearance & Editor Comfort
 ;;; ----------------------------------------------------------------------------
 
+(defcustom my/light-theme-background "#f3ede3"
+  "Warm, subdued background for the built-in Modus Operandi theme."
+  :type 'color
+  :group 'faces)
+
 (defun my/apply-theme ()
-  "Load `doom-one-light' in both GUI and terminal Emacs.
-Falls back to built-in `modus-operandi-tinted' (or `modus-operandi'
-on Emacs 29) if `doom-one-light' is not installed yet."
-  (let* ((available (custom-available-themes))
-         (target (cond ((memq 'doom-one-light available) 'doom-one-light)
-                       ((memq 'modus-operandi-tinted available)
-                        'modus-operandi-tinted)
-                       (t 'modus-operandi))))
-    (unless (equal custom-enabled-themes (list target))
-      (mapc #'disable-theme custom-enabled-themes)
-      (load-theme target t))))
+  "Load built-in Modus Operandi with a warm background in GUI and terminal.
+Use the theme's own diff colors, not hard-coded vdiff faces."
+  (require 'modus-themes (expand-file-name "themes/modus-themes" data-directory))
+  (let ((palette `((bg-main . ,my/light-theme-background)
+                   (bg-dim . "#e8e2d8")
+                   (bg-alt . "#ded8ce"))))
+    ;; Emacs 29 ships Modus 1.x; newer releases use palette-overrides.
+    (if (boundp 'modus-themes-common-palette-overrides)
+        (set 'modus-themes-common-palette-overrides
+             (mapcar (lambda (entry) (list (car entry) (cdr entry))) palette))
+      (set 'modus-themes-operandi-color-overrides palette))
+    (when (boundp 'modus-themes-diffs)
+      (set 'modus-themes-diffs 'bg-only)))
+  (mapc #'disable-theme custom-enabled-themes)
+  (load-theme 'modus-operandi t))
 
 (my/apply-theme)
 
@@ -1092,7 +1101,7 @@ buffer-local insert-forwarding hook."
   (package-initialize)
   (my/apply-theme))
 
-(defvar my/required-packages '(doom-themes vdiff ghostel)
+(defvar my/required-packages '(vdiff ghostel)
   "ELPA/MELPA packages installed automatically on new machines.")
 
 (defcustom my/auto-install-packages t
@@ -1120,8 +1129,6 @@ Degrades gracefully without aborting startup if the machine is offline."
             (dolist (pkg missing)
               (message "Installing missing package: %s..." pkg)
               (package-install pkg))
-            (when (memq 'doom-themes missing)
-              (my/apply-theme))
             (message "All required packages installed."))
         (error
          (message "Package auto-install failed: %s — retry later with M-x my/ensure-packages"
@@ -1141,15 +1148,7 @@ Degrades gracefully without aborting startup if the machine is offline."
   (setq vdiff-diff-algorithm 'git-diff
         vdiff-disable-folding t
         vdiff-auto-refine t)            ; highlight word-level deltas inside changed lines
-  ;; `doom-one-light' gives `diff-changed' the normal buffer background,
-  ;; making vdiff change hunks invisible.  Give all delta kinds distinct,
-  ;; readable backgrounds while retaining the buffer's syntax foregrounds.
-  (set-face-attribute 'vdiff-addition-face nil :background "#d9f2d9" :extend t)
-  (set-face-attribute 'vdiff-change-face nil :background "#e8ddff" :extend t)
-  (set-face-attribute 'vdiff-subtraction-face nil :background "#ffe0e0" :extend t)
-  (set-face-attribute 'vdiff-subtraction-fringe-face nil :background "#ffe0e0")
-  (set-face-attribute 'vdiff-refine-added nil :background "#bde5bd")
-  (set-face-attribute 'vdiff-refine-changed nil :background "#d5c2f2")
+  ;; Inherit the active theme's diff faces without palette overrides.
   (keymap-set vdiff-mode-map "C-c" vdiff-mode-prefix-map)
   (keymap-set vdiff-mode-map "<f8>" #'vdiff-hydra/body)
   (advice-add 'vdiff-buffers :after #'my/vdiff-open-hydra))
@@ -1178,6 +1177,7 @@ Degrades gracefully without aborting startup if the machine is offline."
          (buf-name (format "*git:%s:%s*" rev (file-name-nondirectory relpath)))
          (buf (get-buffer-create buf-name)))
     (with-current-buffer buf
+      (setq default-directory repo-root)
       (let ((inhibit-read-only t))
         (erase-buffer)
         (let ((exit-code (call-process "git" nil t nil "show" (concat rev ":" relpath))))
@@ -1356,27 +1356,115 @@ Each entry contains :xy (2-char status), :path, and optional :orig-path."
                         (complete-with-action action candidates string pred))))
              (prompt (format "Git status (%d changed): " (length entries)))
              (choice (completing-read prompt table nil t))
-             (entry (cdr (assoc choice candidates)))
-             (path (plist-get entry :path))
-             (orig-path (plist-get entry :orig-path))
-             (abs-path (expand-file-name path repo-root)))
-        (when (file-directory-p abs-path)
-          (user-error "%s is a directory (e.g., submodule) and cannot be diffed directly" path))
-        (let* ((head-relpath (or orig-path path))
-               (head-buf (my/git-buffer-for-revision repo-root head-relpath "HEAD" t))
-               (exists (file-exists-p abs-path))
-               (work-buf (if exists
-                             (find-file-noselect abs-path)
-                           (my/git-empty-buffer repo-root path "deleted")))
-               (kill-work-buf (not exists)))
-          (require 'vdiff)
-          (vdiff-buffers head-buf work-buf nil
-                         (lambda (buf-a buf-b)
-                           (when (buffer-live-p buf-a)
-                             (kill-buffer buf-a))
-                           (when (and kill-work-buf (buffer-live-p buf-b))
-                             (kill-buffer buf-b)))
-                         t nil))))))
+             (entry (cdr (assoc choice candidates))))
+        (my/vdiff-open-status-file repo-root entry)))))
+
+(defun my/vdiff-open-status-file (repo-root entry)
+  "Compare status ENTRY in REPO-ROOT against HEAD using vdiff.
+Preserve unsaved edits in an already visited working-tree buffer."
+  (let* ((path (plist-get entry :path))
+         (orig-path (plist-get entry :orig-path))
+         (abs-path (expand-file-name path repo-root)))
+    (when (file-directory-p abs-path)
+      (user-error "%s is a directory (e.g., submodule) and cannot be diffed directly" path))
+    (require 'vdiff)
+    (let* ((head-buf (my/git-buffer-for-revision repo-root (or orig-path path) "HEAD" t))
+           (exists (file-exists-p abs-path))
+           (work-buf (if exists
+                         (or (get-file-buffer abs-path)
+                             (find-file-noselect abs-path))
+                       (my/git-empty-buffer repo-root path "deleted")))
+           (kill-work-buf (not exists)))
+      ;; Auto-revert may not have noticed the agent's disk writes yet.
+      ;; Never discard edits made in Emacs itself.
+      (when (and exists (not (buffer-modified-p work-buf)))
+        (with-current-buffer work-buf
+          (unless (verify-visited-file-modtime work-buf)
+            (revert-buffer t t))))
+      (vdiff-buffers head-buf work-buf nil
+                     (lambda (buf-a buf-b)
+                       (when (buffer-live-p buf-a)
+                         (kill-buffer buf-a))
+                       (when (and kill-work-buf (buffer-live-p buf-b))
+                         (kill-buffer buf-b)))
+                     t nil))))
+
+(require 'tabulated-list)
+(load (expand-file-name "review-diffs.el"
+                        (file-name-directory (or load-file-name buffer-file-name)))
+      nil 'nomessage)
+
+(defvar-local my/agent-changes--repo-root nil)
+
+(defun my/agent-changes-vdiff-at-point ()
+  "Open HEAD vs. working-tree vdiff for the selected changed file."
+  (interactive)
+  (let ((entry (tabulated-list-get-id)))
+    (unless entry
+      (user-error "No changed file on this line"))
+    (my/vdiff-open-status-file my/agent-changes--repo-root entry)))
+
+(defun my/agent-changes-vdiff-mouse (event)
+  "Open vdiff for the changed file clicked in EVENT."
+  (interactive "e")
+  (mouse-set-point event)
+  (when (tabulated-list-get-id)
+    (my/agent-changes-vdiff-at-point)))
+
+(defun my/agent-changes-refresh ()
+  "Refresh the changed-files list from Git without modifying repository state."
+  (interactive)
+  (setq tabulated-list-entries
+        (mapcar (lambda (entry)
+                  (let ((path (plist-get entry :path))
+                        (orig (plist-get entry :orig-path)))
+                    (list entry
+                          (vector (plist-get entry :xy)
+                                  (if orig (format "%s -> %s" orig path) path)))))
+                (my/git-status-entries my/agent-changes--repo-root)))
+  (tabulated-list-print t)
+  (setq header-line-format
+        (format " %d changed files | RET/click: vdiff | g: refresh | Q in vdiff: return | q: close"
+                (length tabulated-list-entries))))
+
+(defvar-keymap my/agent-changes-mode-map
+  :parent tabulated-list-mode-map
+  "RET"       #'my/agent-changes-vdiff-at-point
+  "<mouse-1>" #'my/agent-changes-vdiff-mouse
+  "g"         #'my/agent-changes-refresh
+  "n"         #'next-line
+  "p"         #'previous-line)
+
+(define-derived-mode my/agent-changes-mode tabulated-list-mode "Agent-Changes"
+  "Browse Git changes made by an external agent (or any other tool).
+RET or click opens vdiff; g refreshes; q closes the list."
+  (setq tabulated-list-format [("Status" 6 t) ("File" 0 t)]
+        tabulated-list-padding 2)
+  (add-hook 'tabulated-list-revert-hook #'my/agent-changes-refresh nil t)
+  (tabulated-list-init-header))
+
+(defun my/agent-review-changes (directory)
+  "Show a persistent changed-files list for the Git repository at DIRECTORY.
+Suitable for `emacsclient --eval': no minibuffer interaction is needed.
+Includes staged, unstaged and untracked files.  Comparisons use HEAD,
+not an agent-session snapshot.  Unsaved Emacs edits are preserved."
+  (interactive "DReview changes in repository: ")
+  (let* ((root (locate-dominating-file (expand-file-name directory) ".git")))
+    (unless root
+      (user-error "%s is not inside a Git repository" directory))
+    (setq root (file-name-as-directory (file-truename root)))
+    (let ((buf (get-buffer-create (format "*agent-changes:%s*" root))))
+      (with-current-buffer buf
+        (my/agent-changes-mode)
+        (setq default-directory root
+              my/agent-changes--repo-root root)
+        (my/agent-changes-refresh)
+        (goto-char (point-min)))
+      (switch-to-buffer buf)
+      (when (display-graphic-p)
+        (raise-frame)
+        (select-frame-set-input-focus (selected-frame)))
+      (buffer-name buf))))
 
 (defun my/git-pick-branch-commit (repo-root)
   "Show Git history of the current branch as a live-filtered list and return the commit hash."
@@ -1925,6 +2013,7 @@ Pass prefix arg C-u (CHOOSE-TARGET) to always open the target picker."
     ("Agent: Send prompt + selection/line (agy / codex / ghostel)" . my/agent-send-prompt)
     ;; Git & vdiff (centralized under Alt+m so no extra global shortcuts are needed)
     ("Git (Repo): Changed files (status) -> HEAD vs. working tree" . my/vdiff-git-status)
+    ("Git (Repo): Review agent changes in a persistent list"      . my/agent-review-changes)
     ("Git (Branch): All commits -> details & files -> diff"        . my/vdiff-git-branch-history)
     ("Git (File): Pick commit -> historical vs. current file"      . my/vdiff-git-history)
     ("Git (File): Pick commit -> changes of that commit"           . my/vdiff-git-commit)

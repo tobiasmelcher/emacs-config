@@ -11,7 +11,7 @@
 
 (ert-deftest my/ensure-packages-refreshes-incomplete-cache ()
   ;; Existing GNU metadata must not prevent fetching a newly added archive.
-  (let ((my/required-packages '(doom-themes vdiff ghostel))
+  (let ((my/required-packages '(vdiff ghostel))
         (package-archive-contents '((vdiff . cached)))
         (refreshed 0)
         (installed nil))
@@ -21,7 +21,7 @@
                (lambda ()
                  (cl-incf refreshed)
                  (setq package-archive-contents
-                       '((doom-themes . cached) (vdiff . cached) (ghostel . cached)))))
+                       '((vdiff . cached) (ghostel . cached)))))
               ((symbol-function 'package-install)
                (lambda (pkg)
                  (unless (assq pkg package-archive-contents)

@@ -1,0 +1,27 @@
+;;; theme-config-tests.el --- Warm built-in theme regressions -*- lexical-binding: t; -*-
+(require 'ert)
+(defvar my/auto-install-packages nil)
+(load (expand-file-name "../init.el" (file-name-directory load-file-name)) nil 'nomessage)
+
+(ert-deftest my/theme-uses-built-in-modus-and-warm-palette ()
+  (my/apply-theme)
+  (should (equal custom-enabled-themes '(modus-operandi)))
+  (if (boundp 'modus-themes-common-palette-overrides)
+      (should (equal (cadr (assq 'bg-main modus-themes-common-palette-overrides))
+                     my/light-theme-background))
+    (should (equal (cdr (assq 'bg-main modus-themes-operandi-color-overrides))
+                   my/light-theme-background)))
+  (when (boundp 'modus-themes-diffs)
+    (should (eq modus-themes-diffs 'bg-only)))
+  (should-not (memq 'doom-themes my/required-packages)))
+
+(ert-deftest my/theme-background-can-be-customized ()
+  (unwind-protect
+      (let ((my/light-theme-background "#eee8de"))
+        (my/apply-theme)
+        (if (boundp 'modus-themes-common-palette-overrides)
+            (should (equal (cadr (assq 'bg-main modus-themes-common-palette-overrides))
+                           "#eee8de"))
+          (should (equal (cdr (assq 'bg-main modus-themes-operandi-color-overrides))
+                         "#eee8de"))))
+    (my/apply-theme)))

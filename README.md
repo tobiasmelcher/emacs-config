@@ -13,12 +13,12 @@ A self-contained, Eclipse-style GNU Emacs configuration designed to work identic
   - Repository status (`HEAD` vs. working tree)
   - Branch commit log -> commit details & changed files -> 2-way diff
   - Single-file Git history and per-commit diffs
-- **Automatic package installation** — missing MELPA packages (`doom-themes`, `vdiff`, `ghostel`, and their dependencies) are installed automatically on first startup (with graceful offline fallback).
+- **Automatic package installation** — missing MELPA packages (`vdiff`, `ghostel`, and their dependencies) are installed automatically on first startup (with graceful offline fallback).
 - **AI Agent integration (`Alt+a` & Emacs server)** — `Alt+a` asks for a prompt, attaches your selected region (or current line + file/line range), and sends it directly to a live `ghostel` TUI (queued via bracketed paste) or continues an `agy` / `codex` session asynchronously. Interactive sessions also start the Emacs server (`server-start`) so agents and CLI tools can inspect or control the running Emacs instance via `emacsclient --eval`.
 - **Embedded terminal (`ghostel` / `libghostty`)** — configured for TUI apps like `agy`, `pi`, `codex`, and `claude`: bare `ESC` forwarded straight to the terminal (even in `emacs -nw`), smart `Ctrl+v`/`Cmd+v` paste (text via bracketed paste or native image paste on macOS/Wayland), drag-and-drop file path insertion, native light-theme OSC 10/11 color reporting, `F7` copy mode, `F3` URL/file-at-point, plus `Ctrl+e` buffer switching, `Ctrl+w` buffer closing, `F5`/`F6` tab switching, and `F2` explorer toggle working directly inside the terminal.
 - **Performance tuned** — adaptive GC (`128 MB` during startup & minibuffer filtering, `32 MB` steady state), `1 MB` subprocess I/O buffer (`read-process-output-max`), Git-only VC probing, and `global-so-long-mode`.
 - **GUI theme & macOS tweaks**:
-  - Uses the light `doom-one-light` theme (from `doom-themes`, falling back to built-in `modus-operandi-tinted`, or `modus-operandi` on Emacs 29, until installed) in both graphical Emacs and terminal Emacs (`emacs -nw`) across macOS and Linux/ChromeOS.
+  - Uses built-in `modus-operandi` with a subdued warm cream background (`#f3ede3`) and the theme's own diff colors in both graphical Emacs and terminal Emacs (`emacs -nw`) across macOS and Linux/ChromeOS.
   - On macOS, Left `Option` acts as `Meta` (`Alt`); Right `Option` stays macOS default so international keyboard layouts can still type `@ [ ] { } \ | ~`.
   - On macOS, automatically adds Homebrew paths (`/opt/homebrew/bin`, `/usr/local/bin`) to `exec-path` and `PATH`, uses JetBrains Mono Medium at 12 pt in GUI editor buffers, and enables smooth trackpad scrolling (`pixel-scroll-precision-mode`) at 40% of native speed with unaccelerated one-line fallback wheel scrolling.
 - **No toolbar** in either graphical or terminal Emacs.
@@ -56,7 +56,7 @@ brew install --cask emacs
 sudo apt update && sudo apt install emacs git
 ```
 
-*(Tip for ChromeOS Terminal / `emacs -nw`: export `COLORTERM=truecolor` in `~/.bashrc` so Emacs uses 24-bit colors and `doom-one-light` renders its full GUI palette, including the subtle current-line highlight.)*
+*(Tip for ChromeOS Terminal / `emacs -nw`: export `COLORTERM=truecolor` in `~/.bashrc` so Emacs uses 24-bit colors and `modus-operandi` renders its full GUI palette, including the subtle current-line highlight.)*
 
 ### 2. Clone This Repository
 
@@ -108,7 +108,7 @@ configuration. Loading the explicit name `init.el` would bypass the byte code.
 
 Start Emacs (`emacs -nw` in terminal or open `Emacs.app` on macOS).
 
-On the first run, `my/ensure-packages` automatically refreshes ELPA/MELPA and installs missing packages (`doom-themes`, `vdiff`, `ghostel`, and their dependencies). If you start Emacs offline, it skips installation cleanly and you can run `M-x my/ensure-packages` (or select it from `Alt+m`) once online.
+On the first run, `my/ensure-packages` automatically refreshes ELPA/MELPA and installs missing packages (`vdiff`, `ghostel`, and their dependencies). If you start Emacs offline, it skips installation cleanly and you can run `M-x my/ensure-packages` (or select it from `Alt+m`) once online.
 
 To prevent automatic package installation while checking existing dependencies, add `(setq my/auto-install-packages nil)` before the `load` line in your `~/.emacs.d/init.el` loader. Missing packages will then remain uninstalled, including when opening a terminal; `M-x my/ensure-packages` remains available for explicit installation later. The macOS GUI font setting requires JetBrains Mono Medium to be installed separately.
 
@@ -118,6 +118,25 @@ On both **macOS** and **Linux / ChromeOS (Debian/Ubuntu)**, `ghostel` requires n
 
 ---
 
+## Light Theme & Diff Colors
+
+The default is built-in **Modus Operandi**, with a warm cream background
+(`#f3ede3`) rather than bright white. No external theme package is required.
+The palette configuration supports both the older Modus bundled with Emacs 29
+and the newer palette API. Vdiff inherits the theme's own addition/change/removal
+and word-level faces; the previous Doom-specific color overrides are removed.
+On Emacs 29, Modus's `bg-only` diff option preserves syntax foreground colors.
+
+For a different background, set this **before** loading the shared config:
+
+```elisp
+(setq my/light-theme-background "#eee8de") ; slightly darker warm background
+```
+
+Or set it in `~/.emacs.d/local.el` followed by `(my/apply-theme)`.
+Existing `doom-themes` installations are not uninstalled; they simply aren't
+required or selected anymore. Restart Emacs to apply changes on other machines.
+
 ## Terminal Appearance (`ghostel`: Light Theme & Readable Colors)
 
 On macOS, graphical `ghostel` buffers (via `ghostel-default`) use Menlo while editor buffers keep their
@@ -125,10 +144,80 @@ configured font. This avoids the small vertical prompt/status-line jitter
 observed with JetBrains Mono Medium while Codex updates its activity indicator.
 
 `ghostel` buffers use the same background and default foreground as normal editor
-buffers in both graphical Emacs and terminal Emacs (`emacs -nw`). With the light
-`doom-one-light` theme, `ghostel` stays light and natively reports the light color
+buffers in both graphical Emacs and terminal Emacs (`emacs -nw`). With the warm light
+`modus-operandi` theme, `ghostel` stays light and natively reports the light color
 scheme and palette via OSC 10/11 so modern TUIs (`agy`, `codex`, `pi`, `claude`) select
 their light palette automatically with no redraw hooks.
+
+## Review External-Agent Changes in Emacs
+
+Run Pi (or another agent) in normal Ghostty and use Emacs just for reviewing.
+With Emacs already running, this call opens a persistent changed-files list:
+
+```bash
+emacsclient --eval '(my/agent-review-changes "/absolute/path/to/repository/")'
+```
+
+On this Mac, if `emacsclient` is not on `PATH`, use:
+
+```bash
+~/Downloads/Emacs.app/Contents/MacOS/bin/emacsclient --eval \
+  '(my/agent-review-changes "/Users/D031119/git/emacs-config/")'
+```
+
+The command uses the client's selected frame and focuses it when graphical.
+To open a dedicated graphical review frame instead, add `--create-frame`:
+
+```bash
+emacsclient --create-frame --eval \
+  '(my/agent-review-changes "/absolute/path/to/repository/")'
+```
+
+- **Enter / click** a file to open a two-way `vdiff`: HEAD on the left,
+  current working file on the right.
+- **Q** in the vdiff menu restores the changed-files list.
+- **g** refreshes the list; **n/p** or arrows navigate; **q** closes it.
+- The status columns are Git's index/work-tree status, including staged,
+  unstaged, untracked, renamed and deleted files. A clean repository shows an
+  empty list. Directories/submodules cannot be compared as individual files.
+- This lists **all current Git changes**, not only this agent session's edits;
+  committed changes are not listed. Untracked files compare against an empty
+  buffer. Already-open, unmodified files are refreshed from disk; unsaved Emacs
+  edits are preserved and shown on the working side instead of disk contents.
+
+Restart Emacs after updating the configuration to define the new command.
+It is also available via `M-x my/agent-review-changes` or the command palette.
+The Emacs server is already started automatically by this configuration.
+For a general diff request, use the arbitrary-comparison interface below;
+use the Git-status command only when all current repository changes are wanted.
+
+### Arbitrary comparisons (including this agent session)
+
+`review-diffs.el` provides a Git-independent interface:
+
+```bash
+emacsclient --eval '(my/agent-review-diffs "My review"
+  (quote ((:label "example.el"
+           :before "/absolute/path/to/before.el"
+           :after "/absolute/path/to/after.el")
+          (:label "new-file.txt"
+           :before nil
+           :after (:text "New contents\n")))))'
+```
+
+Each entry has a display filename (`:label`) and two sources (`:before`,
+`:after`). Sources may be file paths, live Emacs buffers, `(:text "contents")`,
+or `nil` for an empty side. Enter/click opens read-only copies in vdiff; **Q**
+returns to the list. Original files and unsaved visiting buffers are untouched.
+This supports any pair of text versions: session snapshots, commits, branches,
+files outside Git, or unrelated files. It does not depend on `git status`.
+
+For **this session's changes**, the agent must supply the actual pre-edit and
+post-edit versions, not blindly compare against HEAD (which could include
+pre-existing changes). Keep file snapshots available until review is finished;
+file sources are read when selected. Inline text is also suitable for snapshots.
+The command lives in a standalone module, so a running Emacs can load just
+`review-diffs.el` without reloading the whole configuration.
 
 ## Git Commands from `ghostel`
 
