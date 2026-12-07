@@ -14,7 +14,7 @@ A self-contained, Eclipse-style GNU Emacs configuration designed to work identic
   - Branch commit log -> commit details & changed files -> 2-way diff
   - Single-file Git history and per-commit diffs
 - **Automatic package installation** — missing MELPA packages (`vdiff`, `ghostel`, and their dependencies) are installed automatically on first startup (with graceful offline fallback).
-- **AI Agent integration (`Alt+a` & Emacs server)** — `Alt+a` asks for a prompt, attaches your selected region (or current line + file/line range), and sends it directly to a live `ghostel` TUI (queued via bracketed paste) or continues an `agy` / `codex` session asynchronously. Interactive sessions also start the Emacs server (`server-start`) so agents and CLI tools can inspect or control the running Emacs instance via `emacsclient --eval`.
+- **AI Agent integration (`Alt+a` & Emacs server)** — `Alt+a` asks for a prompt, attaches your selected region (or current line + file/line range), and sends it directly to a live `ghostel` TUI (queued via bracketed paste and automatically submitted). The clipboard command supports manual pasting into external agents; there are no agy/codex CLI continuation targets. Interactive sessions also start the Emacs server (`server-start`) so agents and CLI tools can inspect or control the running Emacs instance via `emacsclient --eval`.
 - **Embedded terminal (`ghostel` / `libghostty`)** — configured for TUI apps like `agy`, `pi`, `codex`, and `claude`: bare `ESC` forwarded straight to the terminal (even in `emacs -nw`), smart `Ctrl+v`/`Cmd+v` paste (text via bracketed paste or native image paste on macOS/Wayland), drag-and-drop file path insertion, native light-theme OSC 10/11 color reporting, `F7` copy mode, `F3` URL/file-at-point, plus `Ctrl+e` buffer switching, `Ctrl+w` buffer closing, `F5`/`F6` tab switching, and `F2` explorer toggle working directly inside the terminal.
 - **Performance tuned** — adaptive GC (`128 MB` during startup & minibuffer filtering, `32 MB` steady state), `1 MB` subprocess I/O buffer (`read-process-output-max`), Git-only VC probing, and `global-so-long-mode`.
 - **GUI theme & macOS tweaks**:
@@ -148,6 +148,20 @@ buffers in both graphical Emacs and terminal Emacs (`emacs -nw`). With the warm 
 `modus-operandi` theme, `ghostel` stays light and natively reports the light color
 scheme and palette via OSC 10/11 so modern TUIs (`agy`, `codex`, `pi`, `claude`) select
 their light palette automatically with no redraw hooks.
+
+## Copy a Prompt and Selection for Manual Pasting
+
+Select text, press **Alt+m**, and choose
+**Agent: Copy prompt + selection/line to clipboard** (`M-x my/agent-copy-prompt`).
+Enter your instruction; the command
+copies the instruction, file/line context, and selected text in a code block to
+the clipboard and Emacs kill ring. With no selection, it uses the current line.
+Then paste manually into Pi in Ghostty or any other application. It does not
+send or submit anything to an agent, and no embedded terminal is required.
+
+GUI Emacs uses the system clipboard; terminal Emacs uses this configuration's
+OSC 52 integration (the terminal must allow clipboard writes). Prompt history
+is shared with the existing send command. Empty instructions are rejected.
 
 ## Review External-Agent Changes in Emacs
 
@@ -306,9 +320,6 @@ Example `~/.emacs.d/local.el` for macOS GUI:
 (when (display-graphic-p)
   (set-face-attribute 'default nil :family "Menlo" :height 140))
 
-;; Optional: skip the target picker in Alt+a (`terminal', `agy-latest', or `codex-latest')
-;; (setq my/agent-default-target 'terminal)
-
 ;; Optional: override the default theme on this machine
 ;; (mapc #'disable-theme custom-enabled-themes)
 ;; (load-theme 'modus-vivendi t)
@@ -321,7 +332,7 @@ Example `~/.emacs.d/local.el` for macOS GUI:
 | Category | Shortcut | Action |
 |---|---|---|
 | **Palette & Agent** | `Alt+m` | Open command palette (`my/commands`: Git, vdiff, terminal, agent, tools) |
-| | `Alt+a` | Send prompt + selected region (or current line) to `agy`, `codex`, or live terminal (`C-u Alt+a` picks target) |
+| | `Alt+a` | Send prompt + selected region (or current line) to live ghostel (`C-u Alt+a` picks terminal) |
 | **Files & Tabs** | `Ctrl+o` | Open file |
 | | `Alt+o` | Open Resource (recursive project/directory search; `C-u Alt+o` picks root dir) |
 | | `Ctrl+s` / `Alt+s` | Save current file / Save all modified files |
