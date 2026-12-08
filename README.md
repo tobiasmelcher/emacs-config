@@ -8,6 +8,7 @@ A self-contained, Eclipse-style GNU Emacs configuration designed to work identic
 ## Features
 
 - **Eclipse-inspired, terminal-safe shortcuts** — uses `Ctrl`, `Alt`, and `F`-keys so every binding works identically in terminals (`emacs -nw`) and GUI Emacs.
+- **Built-in semantic code navigation & completion (`code-nav.el` + `code-nav-java.el`)** — zero-dependency, TAGS-free semantic navigation (`F3` / `Ctrl+Click`, back/forward with `Alt+Left`/`Alt+Right`) and Eclipse-style Content Assist (`Ctrl+Space`) for Java. Indexes multi-root workspaces (e.g. `eclipse.platform` + `eclipse.platform.ui`) in milliseconds, parses Java with a pure-Elisp lexer + recursive-descent parser, resolves chained calls, generics, `var`, lambdas, and inheritance hierarchies, and automatically downloads & caches OpenJDK sources on demand. Extensible backend architecture for future JS/TS/C++ support.
 - **Command palette (`Alt+m`)** — live-filtered menu exposing all custom Git, `vdiff`, terminal, search, navigation, and editor commands; also works inside `ghostel` and its copy mode.
 - **Built-in Git + 2-way `vdiff` workflows**:
   - Repository status (`HEAD` vs. working tree)
@@ -241,10 +242,23 @@ even without shell integration updating Emacs's `default-directory` after `cd`.
 If the process directory cannot be read, the command falls back to the buffer's
 OSC 7 / `default-directory`.
 
+## Semantic Code Navigation & Completion (`code-nav.el` & `code-nav-java.el`)
+
+This configuration includes a self-contained, TAGS-free semantic navigation and code-completion engine with zero external Emacs package dependencies:
+
+- **Jump to definition**: press **`F3`** (or **`Ctrl+Click`**) on any type, field, local variable, import, constructor, method, or any segment of a chained method call (e.g., `PlatformUI.getWorkbench().getActiveWorkbenchWindow().getActivePage().getActiveEditor().getTitle().toLowerCase()`).
+- **Semantic code completion (Content Assist)**: press **`Ctrl+Space`** after `.` (including chained calls & generics), after `::` (method references), inside `import` statements, or on any identifier prefix in scope. Opens a live-filtered single-column picker (`fido-vertical-mode`) with kind badges (`[M]`, `[F]`, `[L]`, `[C]`, `[P]`), parameter signatures, substituted return types, automatic `()` insertion for methods, and automatic `import` insertion for workspace types (`my/nav-java-auto-import`). Set `(setq my/nav-completion-ui 'completions-buffer)` in `~/.emacs.d/local.el` to use Emacs's built-in `*Completions*` window instead, or enable Emacs 30's `completion-preview-mode` for inline ghost text.
+- **Navigate back / forward**: **`Alt+Left`** / **`Alt+Right`** (`xref-go-back` / `xref-go-forward`).
+- **Workspace-wide Open Type**: `Alt+m` → **Navigation: Open type across workspace (code-nav)**.
+- **Multi-root workspace indexing**: indexes the current Git/project root plus `my/nav-workspace-roots` (defaults to existing `~/git/eclipse.platform` and `~/git/eclipse.platform.ui` directories; add more via `Alt+m` → **Navigation: Add workspace root to code index** or in `~/.emacs.d/local.el`).
+- **Online JDK source resolution**: when navigating into standard JDK classes (`java.lang.*`, `java.util.*`, `java.nio.*`, etc.), the corresponding OpenJDK `.java` source is downloaded on demand over HTTPS, cached read-only under `~/.emacs.d/nav-cache/jdk/`, and parsed like any local file. Customize the release tag via `(setq my/nav-java-jdk-release "jdk-25-ga")` in `~/.emacs.d/local.el` (default: `"jdk-21-ga"`), or disable online fetching with `(setq my/nav-java-jdk-fetch-online nil)`.
+- **Extensible for other languages**: `code-nav.el` provides the language-agnostic framework (`my/nav-register-backend`, file discovery, AST cache, `xref` integration); language backends such as `code-nav-java.el` (and future JS/TS/C++ backends) plug into it cleanly.
+
 ## Opening Files and Browsing Terminal Output
 
 **F3** opens an OSC 8 hyperlink or `http://` / `https://` link under the cursor in your default
-browser; otherwise, it opens the existing file named under the cursor without a
+browser; in Java (and other `code-nav`-enabled) buffers it jumps directly to the semantic
+definition via `my/nav-goto-definition`; otherwise, it opens the existing file named under the cursor without a
 file-picker prompt, or runs **Go to definition** for the symbol at point.
 In editor buffers, relative paths use the buffer's directory. In
 `ghostel`, they use the terminal's working directory.
@@ -354,7 +368,7 @@ Example `~/.emacs.d/local.el` for macOS GUI:
 | | `Alt+h` | Search across project (`project-find-regexp`) |
 | | `Ctrl+l` | Go to line number |
 | | `Ctrl+q` | Jump to last edit location across buffers (repeat for older edits) |
-| | `F3` | Open HTTP(S) link in browser, existing file at point, or go to definition |
+| | `F3` | Open HTTP(S) link; in Java buffers jump to semantic definition (`Ctrl+Click` also works); else file at point / xref |
 | **Terminal** | `F7` | Toggle terminal output browsing/copy mode (`ghostel`); arrows/mouse navigate output |
 | | `Alt+Left` / `Alt+Right` | Navigate back / forward |
 | **vdiff** | `n` / `p` | Next / previous hunk |

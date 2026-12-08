@@ -45,7 +45,8 @@
 ;;;                     distinguish Shift+Enter)
 ;;;   Ctrl+/            Toggle comment on line/region (also Ctrl+7 on DE layout)
 ;;;   Alt+f             Format / indent entire buffer (Eclipse Format)
-;;;   Ctrl+Space        Code completion (Content Assist)
+;;;   Ctrl+Space        Semantic code completion (Content Assist; Eclipse-style
+;;;                     vertical live-filter in Java & other `code-nav' modes)
 ;;;   Alt+/             Word completion from open buffers
 ;;;
 ;;; --- Search & Navigation ----------------------------------------------------
@@ -57,7 +58,8 @@
 ;;;   Ctrl+l            Go to line number
 ;;;   Ctrl+q            Jump to last edit location (across buffers, like Eclipse
 ;;;                     Last Edit Location; repeat to step through older edits)
-;;;   F3                Open URL or file at point, otherwise go to definition
+;;;   F3                Open URL or file at point; in Java (and other `code-nav'
+;;;                     languages), jump to semantic definition (also Ctrl+Click)
 ;;;   Alt+Left          Navigate back
 ;;;   Alt+Right         Navigate forward
 ;;;
@@ -481,11 +483,16 @@ Use the theme's own diff colors, not hard-coded vdiff faces."
 ;; Syntax highlighting for .mjs and .cjs (ES/CommonJS modules)
 (add-to-list 'auto-mode-alist '("\\.[mc]js\\'" . js-mode))
 
-;; Vertical live-filtering completion for commands, buffers, and files
+;; Vertical live-filtering completion for commands, buffers, files, and code
 (fido-vertical-mode 1)
 (setq completion-ignore-case t
       read-file-name-completion-ignore-case t
-      read-buffer-completion-ignore-case t)
+      read-buffer-completion-ignore-case t
+      completions-format 'one-column
+      completions-detailed t
+      completions-max-height 15
+      completion-show-help nil
+      completion-auto-select 'second-tab)
 
 ;; Show available follow-up keybindings automatically (built into Emacs 30+)
 (when (fboundp 'which-key-mode)
@@ -522,21 +529,33 @@ Use the theme's own diff colors, not hard-coded vdiff faces."
     (when (and url (string-match-p "\\`https?://" url))
       url)))
 
+(declare-function my/nav-backend-for-mode "code-nav" (&optional mode))
+(declare-function my/nav-goto-definition "code-nav" ())
+
 (defun my/open-file-or-definition ()
-  "Open the HTTP(S) URL or existing file at point, or go to definition."
+  "Open the HTTP(S) URL or existing file at point, or go to definition.
+In buffers supported by `code-nav' (such as Java), resolves semantic definitions
+directly via `my/nav-goto-definition' unless point is on an HTTP(S) URL."
   (interactive)
-  (if (and (derived-mode-p 'ghostel-mode)
-           (fboundp 'ghostel--uri-at-pos)
-           (fboundp 'ghostel-open-link-at-point)
-           (ghostel--uri-at-pos (point)))
-      (ghostel-open-link-at-point)
-    (let ((url (my/http-url-at-point)))
-      (if url
-          (browse-url url)
-        (let ((file (my/file-at-point)))
-          (if file
-              (find-file file)
-            (call-interactively #'xref-find-definitions)))))))
+  (cond
+   ((and (derived-mode-p 'ghostel-mode)
+         (fboundp 'ghostel--uri-at-pos)
+         (fboundp 'ghostel-open-link-at-point)
+         (ghostel--uri-at-pos (point)))
+    (ghostel-open-link-at-point))
+   ((let ((url (my/http-url-at-point)))
+      (when url
+        (browse-url url)
+        t)))
+   ((and (fboundp 'my/nav-backend-for-mode)
+         (fboundp 'my/nav-goto-definition)
+         (my/nav-backend-for-mode major-mode))
+    (my/nav-goto-definition))
+   (t
+    (let ((file (my/file-at-point)))
+      (if file
+          (find-file file)
+        (call-interactively #'xref-find-definitions))))))
 
 (defun my/eclipse-delete-line ()
   "Delete the entire current line (like Ctrl+D in Eclipse)."
@@ -1077,6 +1096,7 @@ buffer-local insert-forwarding hook."
 (keymap-global-set "C-_"       #'comment-line) ; Ctrl+/ often sends C-_ in terminals
 (keymap-global-set "M-f"       #'my/eclipse-format-buffer)
 (keymap-global-set "C-SPC"     #'completion-at-point)
+(keymap-global-set "C-@"       #'completion-at-point) ; terminal -nw sends Ctrl+Space as NUL (C-@)
 
 ;; Search & Navigation
 (keymap-global-set "C-p"       #'my/search-lines-in-buffer)
@@ -1389,9 +1409,12 @@ Preserve unsaved edits in an already visited working-tree buffer."
                      t nil))))
 
 (require 'tabulated-list)
-(load (expand-file-name "review-diffs.el"
-                        (file-name-directory (or load-file-name buffer-file-name)))
-      nil 'nomessage)
+(let ((my/config-dir (file-name-directory (or load-file-name buffer-file-name))))
+  (when my/config-dir
+    (add-to-list 'load-path my/config-dir)
+    (load (expand-file-name "review-diffs.el" my/config-dir) nil 'nomessage)
+    (require 'code-nav)
+    (require 'code-nav-java)))
 
 (defvar-local my/agent-changes--repo-root nil)
 
@@ -1896,7 +1919,13 @@ Use `my/agent-copy-prompt' to paste manually into an external terminal."
     ("Search: Search & replace in current file"                    . query-replace)
     ("Navigation: Jump to last edit location"                      . my/goto-last-edit-location)
     ("Navigation: Open URL, file, or go to definition"             . my/open-file-or-definition)
-    ("Navigation: Go to definition"                                . xref-find-definitions)
+    ("Navigation: Go to semantic definition (code-nav)"            . my/nav-goto-definition)
+    ("Navigation: Open type across workspace (code-nav)"           . my/nav-find-type)
+    ("Navigation: Semantic code completion (code-nav)"             . my/nav-complete)
+    ("Navigation: Rebuild code navigation index"                   . my/nav-rebuild-index)
+    ("Navigation: Add workspace root to code index"                . my/nav-add-workspace-root)
+    ("Navigation: Show code navigation index status"               . my/nav-status)
+    ("Navigation: Go to definition (xref)"                         . xref-find-definitions)
     ("Navigation: Go to line number"                               . goto-line)
     ;; Editor
     ("Editor: Format / indent entire buffer"                       . my/eclipse-format-buffer)
