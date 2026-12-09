@@ -118,7 +118,7 @@ The current buffer's Git/project root is always included automatically."
   "Map from major-mode symbol to `my/nav-backend'.")
 
 (defvar my/nav--indexes (make-hash-table :test 'equal)
-  "Map from (BACKEND-NAME . ROOTS) to backend index objects.")
+  "Map from (BACKEND-NAME . SORTED-CANONICAL-ROOTS) to backend index objects.")
 
 (defvar my/nav--file-cache (make-hash-table :test 'equal)
   "Map from (BACKEND-NAME . FILE-OR-BUFFER-KEY) to (STAMP . PARSED-SUMMARY).")
@@ -172,7 +172,9 @@ The current buffer's Git/project root is always included automatically."
     (my/nav--canonical-dir root)))
 
 (defun my/nav-effective-roots ()
-  "Return ordered, deduplicated list of canonical workspace roots."
+  "Return a sorted, deduplicated list of canonical workspace roots.
+Include the current project, but use a stable order so switching between
+projects in the same workspace reuses one index instead of duplicating it."
   (let ((roots '())
         (seen (make-hash-table :test 'equal)))
     (dolist (raw (cons (my/nav-current-project-root) my/nav-workspace-roots))
@@ -183,7 +185,7 @@ The current buffer's Git/project root is always included automatically."
     (when (and (null roots) default-directory)
       (when-let* ((canon (my/nav--canonical-dir default-directory)))
         (push canon roots)))
-    (nreverse roots)))
+    (sort roots #'string<)))
 
 (defun my/nav--discover-files-with-find (roots extensions)
   "Discover files with EXTENSIONS under ROOTS using POSIX `find'."
@@ -499,8 +501,25 @@ Pushes to the `xref' navigation stack so `Alt+Left' / `Alt+Right' work."
   (mouse-set-point event)
   (my/nav-goto-definition))
 
+(defun my/nav--symbol-completion-table (entries)
+  "Return a fast completion table for symbol ENTRIES.
+Use a hash table for lookup.  The dedicated category lets Open Type avoid Fido's
+expensive flex matching of tens of thousands of full-path labels."
+  (let ((symbols (make-hash-table :test 'equal :size (max 1 (length entries)))))
+    (dolist (entry entries)
+      (puthash (car entry) (cdr entry) symbols))
+    (lambda (string pred action)
+      (cond
+       ((eq action 'metadata)
+        '(metadata (category . my-nav-symbol)
+                   (display-sort-function . identity)
+                   (cycle-sort-function . identity)))
+       (t
+        (complete-with-action action symbols string pred))))))
+
 (defun my/nav-find-type ()
-  "Live-filter and open any indexed type/symbol across workspace roots (Open Type)."
+  "Live-filter and open any indexed type/symbol across workspace roots (Open Type).
+Matching is case-insensitive substring matching."
   (interactive)
   (let ((backend (or (my/nav-backend-for-mode major-mode)
                      (gethash 'java my/nav--backends))))
@@ -514,11 +533,15 @@ Pushes to the `xref' navigation stack so `Alt+Left' / `Alt+Right' work."
              (entries (funcall sym-fn index)))
         (if (null entries)
             (user-error "No indexed symbols found in workspace roots")
-          (let* ((table (lambda (string pred action)
-                          (if (eq action 'metadata)
-                              '(metadata (display-sort-function . identity)
-                                         (cycle-sort-function . identity))
-                            (complete-with-action action entries string pred))))
+          (let* ((table (my/nav--symbol-completion-table entries))
+                 ;; Fido installs `flex' in the minibuffer, so binding
+                 ;; `completion-styles' alone does not override it.  Category
+                 ;; overrides take precedence even with Fido enabled.
+                 (completion-category-overrides
+                  (cons '(my-nav-symbol (styles substring))
+                        (assq-delete-all 'my-nav-symbol
+                                         (copy-tree completion-category-overrides))))
+                 (completion-ignore-case t)
                  (prompt (format "Open type (%d indexed): " (length entries)))
                  (choice (completing-read prompt table nil t))
                  (loc (cdr (assoc choice entries))))
