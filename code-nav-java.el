@@ -3161,12 +3161,49 @@ Handles e.g. `list.stream().map(item -> item.getName())'."
           (buffer-substring-no-properties beg (point)))))))
 
 (defun my/nav-java-workspace-symbols (idx)
-  "Return list of (LABEL . LOCATION) for all indexed Java types in IDX."
-  (let ((entries '()))
+  "Return compact (LABEL . LOCATION) pairs for indexed Java types in IDX.
+Repository/directory context is display-only, so filtering scans short type
+names rather than paths.  Number duplicate names to keep each file selectable.
+Do not read or parse source files."
+  (let* ((roots (mapcar #'file-name-as-directory (my/nav-java-index-roots idx)))
+         (root-names (make-hash-table :test 'equal))
+         (directories (make-hash-table :test 'equal))
+         (ordinals (make-hash-table :test 'equal))
+         (duplicate-labels (make-hash-table :test 'equal))
+         entries)
+    (dolist (root roots)
+      (let ((name (file-name-nondirectory (directory-file-name root))))
+        (puthash name (1+ (gethash name root-names 0)) root-names)))
+    ;; Prefer the innermost root when workspace roots overlap.
+    (setq roots (sort roots (lambda (a b) (> (length a) (length b)))))
     (dolist (file (my/nav-java-index-files idx))
       (let* ((simple (file-name-sans-extension (file-name-nondirectory file)))
-             (short (abbreviate-file-name file))
-             (label (format "%-36s  %s" simple short)))
+             (dir (or (file-name-directory file) ""))
+             (context
+              (or (gethash dir directories)
+                  (let* ((root (cl-find-if (lambda (root) (string-prefix-p root dir)) roots))
+                         (name (and root (file-name-nondirectory (directory-file-name root))))
+                         (context
+                          (if root
+                              (format "[%s] %s"
+                                      (if (= (gethash name root-names) 1)
+                                          name
+                                        (directory-file-name root))
+                                      (directory-file-name (substring dir (length root))))
+                            (abbreviate-file-name dir))))
+                    (puthash dir context directories)
+                    context)))
+             (label
+              (propertize
+               (if (cdr (gethash simple (my/nav-java-index-by-name idx)))
+                   (or (gethash file duplicate-labels)
+                       (let* ((ordinal (1+ (gethash simple ordinals 0)))
+                              (label (format "%s  [%d]" simple ordinal)))
+                         (puthash simple ordinal ordinals)
+                         (puthash file label duplicate-labels)
+                         label))
+                 simple)
+               'my-nav-annotation (concat "  " context))))
         (push (cons label
                     (my/nav-location-create
                      :file file :line 1 :column 0 :summary simple))

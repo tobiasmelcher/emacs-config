@@ -31,6 +31,19 @@ Expand home directories and wildcards without recursively scanning disks."
                       (and (file-regular-p file) (file-executable-p file)))
                     (file-expand-wildcards (expand-file-name pattern) t))))
 
+(defun my/rg--bundled-paths (root)
+  "Return bounded bundled ripgrep patterns beneath ROOT."
+  (cl-loop for suffix in '("bin/rg" "bin/rg.exe"
+                           "node_modules/@vscode/ripgrep/bin/rg"
+                           "node_modules/@vscode/ripgrep/bin/rg.exe"
+                           "node_modules/@vscode/ripgrep-universal/bin/*/rg"
+                           "node_modules/@vscode/ripgrep-universal/bin/*/rg.exe"
+                           "node_modules.asar.unpacked/@vscode/ripgrep/bin/rg"
+                           "node_modules.asar.unpacked/@vscode/ripgrep/bin/rg.exe"
+                           "node_modules.asar.unpacked/@vscode/ripgrep-universal/bin/*/rg"
+                           "node_modules.asar.unpacked/@vscode/ripgrep-universal/bin/*/rg.exe")
+           collect (concat (file-name-as-directory root) suffix)))
+
 (defun my/rg--application-paths ()
   "Return bounded candidate patterns for Pi and VS Code bundled ripgrep."
   (let ((pi (executable-find "pi"))
@@ -42,34 +55,51 @@ Expand home directories and wildcards without recursively scanning disks."
       (when launcher
         (let ((dir (file-name-directory (file-truename launcher))))
           (dotimes (_ 5)
-            (dolist (suffix '("bin/rg" "bin/rg.exe"
-                              "node_modules/@vscode/ripgrep/bin/rg"
-                              "node_modules/@vscode/ripgrep/bin/rg.exe"
-                              "node_modules/@vscode/ripgrep-universal/bin/*/rg"))
-              (push (expand-file-name suffix dir) paths))
+            (dolist (root (list dir
+                                (expand-file-name "resources/app" dir)
+                                (expand-file-name "*/resources/app" dir)))
+              (dolist (path (my/rg--bundled-paths root))
+                (push path paths)))
             (setq dir (file-name-directory (directory-file-name dir)))))))
     (append
      '("~/.pi/agent/bin/rg" "~/.pi/agent/bin/rg.exe")
+     ;; Windows GUI Emacs may use APPDATA as HOME rather than USERPROFILE.
+     (when-let* ((profile (getenv "USERPROFILE")))
+       (list (expand-file-name ".pi/agent/bin/rg.exe" profile)))
      (nreverse paths)
+     (when-let* ((appdata (getenv "APPDATA")))
+       (my/rg--bundled-paths
+        (expand-file-name "npm/node_modules/@earendil-works/pi-coding-agent" appdata)))
      ;; Common npm layouts when GUI Emacs has no Node/Pi in PATH.
      (cl-loop for prefix in '("/usr/local/lib/node_modules"
                               "/opt/homebrew/lib/node_modules"
                               "~/.local/lib/node_modules"
                               "~/.npm-global/lib/node_modules"
                               "~/.nvm/versions/node/*/lib/node_modules")
-              append (list (concat prefix "/@earendil-works/pi-coding-agent/node_modules/@vscode/ripgrep/bin/rg")
-                           (concat prefix "/@earendil-works/pi-coding-agent/bin/rg")))
+              append (my/rg--bundled-paths
+                      (concat prefix "/@earendil-works/pi-coding-agent")))
      ;; Standard desktop installations and remote VS Code server layouts.
-     (cl-loop for app in '("/Applications/Visual Studio Code*.app/Contents/Resources/app"
+     (cl-loop for app in (append
+                         (cl-loop for env in '("LOCALAPPDATA" "ProgramFiles" "ProgramFiles(x86)")
+                                  for base = (getenv env)
+                                  when base
+                                  append (cl-loop for edition in '("Microsoft VS Code" "Microsoft VS Code Insiders")
+                                                  for install = (expand-file-name
+                                                                 (if (equal env "LOCALAPPDATA")
+                                                                     (concat "Programs/" edition)
+                                                                   edition)
+                                                                 base)
+                                                  append (list (concat install "/resources/app")
+                                                               (concat install "/*/resources/app"))))
+                         '("/Applications/Visual Studio Code*.app/Contents/Resources/app"
                            "~/Applications/Visual Studio Code*.app/Contents/Resources/app"
                            "~/Downloads/Visual Studio Code*.app/Contents/Resources/app"
                            "/usr/share/code" "/usr/share/code-insiders"
                            "/usr/lib/code" "/opt/visual-studio-code/resources/app"
                            "/snap/code/current/usr/share/code"
                            "~/.vscode-server/bin/*"
-                           "~/.vscode-server/cli/servers/*/server")
-              append (list (concat app "/node_modules/@vscode/ripgrep/bin/rg")
-                           (concat app "/node_modules/@vscode/ripgrep-universal/bin/*/rg"))))))
+                           "~/.vscode-server/cli/servers/*/server"))
+              append (my/rg--bundled-paths app)))))
 
 (defun my/find-ripgrep ()
   "Find ripgrep via override, PATH, additional paths, Pi, then VS Code.

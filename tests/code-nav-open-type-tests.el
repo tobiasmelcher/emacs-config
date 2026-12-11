@@ -5,6 +5,7 @@
 (add-to-list 'load-path
              (expand-file-name ".." (file-name-directory load-file-name)))
 (require 'code-nav)
+(require 'code-nav-java)
 
 (ert-deftest my/nav-open-type-table-metadata-and-lookup ()
   (let* ((label "AbapSourcePage  ~/git/repo/AbapSourcePage.java")
@@ -57,5 +58,109 @@
       (my/nav-find-type)
       (should (eq jumped loc))
       (should (equal completion-category-overrides '((file (styles basic))))))))
+
+(ert-deftest my/nav-open-type-ranks-exact-prefix-and-substring-matches ()
+  (let* ((labels '("TestsAbapSourcePage  [test] src"
+                   "AbapSourcePageHelper  [main] src"
+                   "AbapSourcePage  [main] src"
+                   "OtherAbapSourcePage  [other] src"
+                   "AbapSourcePage  [second] src"))
+         (table (my/nav--symbol-completion-table
+                 (mapcar (lambda (label) (cons label nil)) labels)))
+         (completion-styles '(flex))
+         (completion-ignore-case t)
+         (completion-category-overrides '((my-nav-symbol (styles substring)))))
+    (dolist (query '("AbapSourcePage" "abapsourcepage"))
+      (let* ((metadata (completion-metadata query table nil))
+             (matches (completion-all-completions query table nil (length query) metadata))
+             (rank (completion-metadata-get metadata 'display-sort-function)))
+        (setcdr (last matches) nil)
+        (should (equal (mapcar #'substring-no-properties (funcall rank matches))
+                       (list (nth 2 labels) (nth 4 labels) (nth 1 labels)
+                             (nth 0 labels) (nth 3 labels))))
+        (should (eq rank (completion-metadata-get metadata 'cycle-sort-function)))))
+    (let* ((metadata (completion-metadata "" table nil))
+           (rank (completion-metadata-get metadata 'display-sort-function)))
+      ;; Empty queries do not copy or rank the entire workspace.
+      (should (eq labels (funcall rank labels))))))
+
+(ert-deftest my/nav-open-type-ranks-broad-and-literal-single-character-queries ()
+  (dolist (query '("a" "[" "]" "-" "^" "\\\\" "."))
+    (let* ((exact (concat query "  [1]"))
+           (plain query)
+           (prefix (concat query "Type"))
+           (other (concat "Other" query))
+           (candidates (list other prefix exact plain)))
+      (should (equal (my/nav--rank-symbol-completions candidates query)
+                     (list exact plain prefix other)))))
+  (should (equal (my/nav--rank-symbol-completions '("TestA" "Abap" "A") "a")
+                 '("A" "Abap" "TestA"))))
+
+(ert-deftest my/nav-open-type-truncation-is-local-to-its-minibuffer ()
+  (let ((original (default-value 'truncate-lines)))
+    (with-temp-buffer
+      (setq-local truncate-lines nil)
+      (my/nav--setup-symbol-minibuffer)
+      (should truncate-lines)
+      (should (local-variable-p 'truncate-lines)))
+    (should (eq original (default-value 'truncate-lines)))))
+
+(ert-deftest my/nav-open-type-java-labels-are-compact-and-unambiguous ()
+  (require 'code-nav-java)
+  (let* ((files '("/workspace/main/module/src/org/example/AbapSourcePage.java"
+                  "/workspace/main/tests/src/org/example/AbapSourcePage.java"))
+         (idx (cl-letf (((symbol-function 'my/nav-discover-files) (lambda (&rest _) files)))
+                (my/nav-java-build-index '("/workspace/" "/workspace/main/"))))
+         (entries (my/nav-java-workspace-symbols idx)))
+    (should (equal (caar entries) "AbapSourcePage  [1]"))
+    (should (equal (get-text-property 0 'my-nav-annotation (caar entries))
+                   "  [main] module/src/org/example"))
+    (should-not (string-match-p "/workspace/\\|AbapSourcePage.java" (caar entries)))
+    (should-not (equal (caar entries) (caadr entries)))
+    (should (equal (mapcar (lambda (entry) (my/nav-location-file (cdr entry))) entries)
+                   files))
+    ;; Overlapping roots must not give one file two different selection keys.
+    (setf (my/nav-java-index-files idx) (append files (list (car files))))
+    (let ((repeated (my/nav-java-workspace-symbols idx)))
+      (should (equal (caar repeated) (car (nth 2 repeated))))))
+  (let* ((files '("/workspace/one/repo/src/Type.java"
+                  "/workspace/two/repo/src/Type.java"))
+         (idx (cl-letf (((symbol-function 'my/nav-discover-files) (lambda (&rest _) files)))
+                (my/nav-java-build-index '("/workspace/one/repo/" "/workspace/two/repo/"))))
+         (entries (my/nav-java-workspace-symbols idx)))
+    (should-not (equal (caar entries) (caadr entries)))
+    (should-not (equal (get-text-property 0 'my-nav-annotation (caar entries))
+                       (get-text-property 0 'my-nav-annotation (caadr entries))))))
+
+(ert-deftest my/nav-open-type-annotations-do-not-participate-in-filtering ()
+  (require 'code-nav-java)
+  (let* ((file "/workspace/main/module/src/org/example/AbapSourcePage.java")
+         (idx (cl-letf (((symbol-function 'my/nav-discover-files) (lambda (&rest _) (list file))))
+                (my/nav-java-build-index '("/workspace/main/"))))
+         (entries (my/nav-java-workspace-symbols idx))
+         (table (my/nav--symbol-completion-table entries))
+         (metadata (completion-metadata "AbapSourcePage" table nil))
+         (annotation (completion-metadata-get metadata 'annotation-function))
+         (completion-styles '(flex))
+         (completion-ignore-case t)
+         (completion-category-overrides '((my-nav-symbol (styles substring)))))
+    (should (equal (caar entries) "AbapSourcePage"))
+    (should (equal (my/nav-location-file (cdar entries)) file))
+    (let ((matches (completion-all-completions "sourcepage" table nil 10)))
+      (should (equal (car matches) "AbapSourcePage"))
+      (should (equal (funcall annotation (car matches)) "  [main] module/src/org/example")))
+    (should-not (completion-all-completions "org.example" table nil 11))
+    (should-not (completion-all-completions "module" table nil 6))))
+
+(ert-deftest my/nav-compact-symbols-preserve-xref-path-search ()
+  (let* ((location (my/nav-location-create :file "/workspace/main/src/AbapSourcePage.java" :line 1))
+         (backend (my/nav-backend-create
+                   :name 'test :workspace-symbols
+                   (lambda (_) (list (cons "AbapSourcePage" location))))))
+    (cl-letf (((symbol-function 'my/nav-backend-for-mode) (lambda (&rest _) backend))
+              ((symbol-function 'my/nav-get-index) (lambda (&rest _) 'index)))
+      (let ((matches (xref-backend-apropos 'my-code-nav "/workspace/main/src/")))
+        (should (= (length matches) 1))
+        (should (equal (xref-item-summary (car matches)) "AbapSourcePage.java"))))))
 
 ;;; code-nav-open-type-tests.el ends here

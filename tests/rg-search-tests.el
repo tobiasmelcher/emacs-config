@@ -76,6 +76,60 @@
             (should (file-equal-p (my/rg--find-executable (my/rg--application-paths)) rg))))
       (delete-directory root t))))
 
+(ert-deftest my/rg-resolver-finds-windows-bundles-without-home-or-path ()
+  "Discover Pi and desktop VS Code even when HOME differs from USERPROFILE."
+  (dolist (relative '("profile/.pi/agent/bin/rg.exe"
+                      "appdata/npm/node_modules/@earendil-works/pi-coding-agent/node_modules/@vscode/ripgrep/bin/rg.exe"
+                      "local/Programs/Microsoft VS Code/resources/app/node_modules/@vscode/ripgrep/bin/rg.exe"
+                      "programs/Microsoft VS Code/version123/resources/app/node_modules.asar.unpacked/@vscode/ripgrep-universal/bin/win32-x64/rg.exe"))
+    (let* ((root (make-temp-file "rg-windows-" t))
+           (process-environment (copy-sequence process-environment))
+           (my/rg-program nil)
+           (my/rg-extra-paths nil)
+           (finder (symbol-function 'my/rg--find-executable))
+           (rg (expand-file-name relative root)))
+      (unwind-protect
+          (progn
+            (setenv "HOME" (expand-file-name "home" root))
+            (setenv "USERPROFILE" (expand-file-name "profile" root))
+            (setenv "APPDATA" (expand-file-name "appdata" root))
+            (setenv "LOCALAPPDATA" (expand-file-name "local" root))
+            (setenv "ProgramFiles" (expand-file-name "programs" root))
+            (setenv "ProgramFiles(x86)" nil)
+            (make-directory (file-name-directory rg) t)
+            (write-region "" nil rg nil 'silent)
+            (set-file-modes rg #o755)
+            (cl-letf (((symbol-function 'executable-find) (lambda (_) nil))
+                      ((symbol-function 'my/rg--find-executable)
+                       (lambda (patterns)
+                         ;; Do not let real installed applications satisfy fixtures.
+                         (funcall finder
+                                  (cl-remove-if-not
+                                   (lambda (path)
+                                     (string-prefix-p root (expand-file-name path)))
+                                   patterns)))))
+              (should (file-equal-p (my/find-ripgrep) rg))))
+        (delete-directory root t)))))
+
+(ert-deftest my/rg-resolver-finds-versioned-windows-vscode-via-launcher ()
+  (let* ((root (make-temp-file "rg-code-windows-" t))
+         (launcher (expand-file-name "bin/code.cmd" root))
+         (rg (expand-file-name "version123/resources/app/node_modules.asar.unpacked/@vscode/ripgrep-universal/bin/win32-x64/rg.exe" root)))
+    (unwind-protect
+        (progn
+          (make-directory (file-name-directory launcher) t)
+          (make-directory (file-name-directory rg) t)
+          (write-region "" nil launcher nil 'silent)
+          (write-region "" nil rg nil 'silent)
+          (set-file-modes rg #o755)
+          (cl-letf (((symbol-function 'executable-find)
+                     (lambda (name) (and (equal name "code") launcher))))
+            (should (cl-some
+                     (lambda (pattern)
+                       (member rg (file-expand-wildcards pattern t)))
+                     (my/rg--application-paths)))))
+      (delete-directory root t))))
+
 (ert-deftest my/rg-search-unsaved-unicode-and-full-buffer ()
   (skip-unless (ignore-errors (my/find-ripgrep)))
   (with-temp-buffer

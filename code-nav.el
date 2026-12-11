@@ -7,7 +7,7 @@
 ;; Architecture:
 ;; - Backends register via `my/nav-register-backend' for specific major modes
 ;;   and file extensions (Java first; designed to extend cleanly to JS, TS, C++).
-;; - Fast workspace file discovery (POSIX `find' with pure-Elisp fallback) builds
+;; - Fast workspace file discovery (ripgrep / POSIX `find' with Elisp fallback) builds
 ;;   lightweight in-memory indexes across multiple project roots.
 ;; - On-demand AST / summary parsing is cached per file and automatically
 ;;   invalidated by file mtime (or live buffer modification tick for unsaved
@@ -21,6 +21,9 @@
 (require 'subr-x)
 (require 'xref)
 (require 'project)
+
+(declare-function my/find-ripgrep "rg-search" ())
+(defvar my/rg-program)
 
 ;;; ----------------------------------------------------------------------------
 ;;; Customization
@@ -249,14 +252,52 @@ projects in the same workspace reuses one index instead of duplicating it."
         (walk (directory-file-name root))))
     (nreverse files)))
 
+(defun my/nav--rg-glob-quote (path)
+  "Escape literal PATH for a ripgrep glob."
+  (replace-regexp-in-string "[][?*{}\\\\]" "\\\\\\&" path))
+
+(defun my/nav--discover-files-with-rg (program roots extensions)
+  "Discover files with EXTENSIONS under ROOTS using ripgrep PROGRAM.
+Include hidden and Git-ignored sources, just like the fallback walkers,
+while pruning `my/nav-ignored-dirs'.  Signal errors rather than caching
+an incomplete index when ripgrep fails."
+  (with-temp-buffer
+    (let* ((coding-system-for-read 'utf-8-unix)
+           (paths (mapcar #'expand-file-name roots))
+           (args (append '("--files" "--null" "--hidden" "--no-ignore"
+                           "--no-config" "--path-separator" "/")
+                         (cl-loop for ext in extensions
+                                  append (list "--glob" (concat "*." ext)))
+                         ;; Directory-only basename globs prune entries as they
+                         ;; are visited, without matching the roots' ancestors.
+                         ;; Exclusions must follow the positive extension globs.
+                         (cl-loop for dir in my/nav-ignored-dirs
+                                  append (list "--glob"
+                                               (concat "!" (my/nav--rg-glob-quote dir) "/")))
+                         '("--") paths))
+           (status (apply #'call-process program nil '(t nil) nil args)))
+      (unless (memq status '(0 1))
+        (error "Code navigation file discovery failed (ripgrep exit %s)" status))
+      (split-string (buffer-string) "\0" t))))
+
 (defun my/nav-discover-files (roots extensions)
-  "Discover all files matching EXTENSIONS under ROOTS."
+  "Discover all files matching EXTENSIONS under ROOTS.
+Prefer native ripgrep (including Pi / VS Code bundles), then POSIX find,
+then the pure-Elisp walker when no suitable native tool is installed."
   (let ((valid-roots (cl-remove-if-not #'file-directory-p roots)))
     (when (and valid-roots extensions)
-      (if (and (not (eq system-type 'windows-nt))
-               (executable-find "find"))
-          (my/nav--discover-files-with-find valid-roots extensions)
-        (my/nav--discover-files-elisp valid-roots extensions)))))
+      (let ((rg (when (require 'rg-search nil t)
+                  (condition-case err
+                      (my/find-ripgrep)
+                    (user-error
+                     ;; A missing optional tool is expected; an invalid explicit
+                     ;; override is a configuration error and must remain visible.
+                     (when my/rg-program (signal (car err) (cdr err))))))))
+        (cond
+         (rg (my/nav--discover-files-with-rg rg valid-roots extensions))
+         ((and (not (eq system-type 'windows-nt)) (executable-find "find"))
+          (my/nav--discover-files-with-find valid-roots extensions))
+         (t (my/nav--discover-files-elisp valid-roots extensions)))))))
 
 ;;; ----------------------------------------------------------------------------
 ;;; Index & Parsed File Cache Management
@@ -465,7 +506,9 @@ and key the cache by its modification tick."
            (re (regexp-quote pattern))
            (matches '()))
       (dolist (entry all)
-        (when (string-match-p re (car entry))
+        (when (or (string-match-p re (car entry))
+                  (when-let* ((file (my/nav-location-file (cdr entry))))
+                    (string-match-p re file)))
           (when-let* ((item (my/nav--location-to-xref (cdr entry))))
             (push item matches))))
       (nreverse matches))))
@@ -501,21 +544,48 @@ Pushes to the `xref' navigation stack so `Alt+Left' / `Alt+Right' work."
   (mouse-set-point event)
   (my/nav-goto-definition))
 
+(defun my/nav--rank-symbol-completions (completions query)
+  "Rank filtered COMPLETIONS for QUERY in linear time.
+Labels start with the type name.  Prefer exact names, then name prefixes,
+then other substring matches.  Never sort or rescan the workspace."
+  (let* ((query (string-trim query))
+         (query-length (length query)))
+    (if (zerop query-length)
+        completions
+      (let (exact prefix other)
+        (dolist (candidate completions)
+          (if (string-prefix-p query candidate t)
+              (if (or (= query-length (length candidate))
+                      (memq (aref candidate query-length) '(?\s ?\t)))
+                  (push candidate exact)
+                (push candidate prefix))
+            (push candidate other)))
+        (nconc (nreverse exact) (nreverse prefix) (nreverse other))))))
+
 (defun my/nav--symbol-completion-table (entries)
   "Return a fast completion table for symbol ENTRIES.
-Use a hash table for lookup.  The dedicated category lets Open Type avoid Fido's
-expensive flex matching of tens of thousands of full-path labels."
+Use a hash table for lookup and rank only filtered candidates.
+The dedicated category avoids Fido's expensive flex matching."
   (let ((symbols (make-hash-table :test 'equal :size (max 1 (length entries)))))
     (dolist (entry entries)
       (puthash (car entry) (cdr entry) symbols))
     (lambda (string pred action)
       (cond
        ((eq action 'metadata)
-        '(metadata (category . my-nav-symbol)
-                   (display-sort-function . identity)
-                   (cycle-sort-function . identity)))
+        (let ((rank (lambda (candidates)
+                      (my/nav--rank-symbol-completions candidates string))))
+          `(metadata (category . my-nav-symbol)
+                     (display-sort-function . ,rank)
+                     (cycle-sort-function . ,rank)
+                     (annotation-function
+                      . ,(lambda (candidate)
+                           (get-text-property 0 'my-nav-annotation candidate))))))
        (t
         (complete-with-action action symbols string pred))))))
+
+(defun my/nav--setup-symbol-minibuffer ()
+  "Keep each Open Type candidate on one screen line."
+  (setq-local truncate-lines t))
 
 (defun my/nav-find-type ()
   "Live-filter and open any indexed type/symbol across workspace roots (Open Type).
@@ -543,7 +613,8 @@ Matching is case-insensitive substring matching."
                                          (copy-tree completion-category-overrides))))
                  (completion-ignore-case t)
                  (prompt (format "Open type (%d indexed): " (length entries)))
-                 (choice (completing-read prompt table nil t))
+                 (choice (minibuffer-with-setup-hook #'my/nav--setup-symbol-minibuffer
+                           (completing-read prompt table nil t)))
                  (loc (cdr (assoc choice entries))))
             (when loc
               (my/nav-jump-to-location loc))))))))

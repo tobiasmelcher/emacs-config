@@ -81,4 +81,95 @@
                            (list (my/nav--canonical-dir tmp))))))
       (delete-directory tmp t))))
 
+(ert-deftest my/nav-native-discovery-matches-elisp-walker ()
+  "Native listing preserves hidden/ignored files, pruning and path spelling."
+  (require 'rg-search)
+  (let ((rg (ignore-errors (my/find-ripgrep))))
+    (skip-unless rg)
+    (let* ((tmp (make-temp-file "code nav discovery-" t))
+           ;; Ignored ancestor names must not exclude the workspace itself.
+           (root (expand-file-name "target/project [with brackets]" tmp))
+           (roots (list (file-name-as-directory root)))
+           (my/nav-ignored-dirs '(".git" "target" "bin" "node_modules" "skip.java"))
+           (sources '("src/Main.java" "src/space name.java" "src/Unicode λ.java"
+                      ".hidden/Hidden.java" "ignored/Ignored.java" "src/Other.kt"
+                      "src/skip.java" "skip.java/Excluded.java"
+                      "target/Skip.java" "nested/bin/Skip.java"
+                      ".git/Skip.java" "node_modules/Skip.java" "src/notes.txt")))
+      (unwind-protect
+          (progn
+            (dolist (relative sources)
+              (let ((file (expand-file-name relative root)))
+                (make-directory (file-name-directory file) t)
+                (write-region "" nil file nil 'silent)))
+            (write-region "ignored/\n" nil (expand-file-name ".gitignore" root) nil 'silent)
+            (let ((expected (my/nav--discover-files-elisp roots '("java" "kt")))
+                  (actual (my/nav--discover-files-with-rg rg roots '("java" "kt"))))
+              (should (= (length actual) 7))
+              (should (equal (sort actual #'string<) (sort expected #'string<)))
+              ;; Exercise BSD/GNU find parity when run on macOS or Linux too.
+              (when (and (not (eq system-type 'windows-nt)) (executable-find "find"))
+                (should (equal (sort (my/nav--discover-files-with-find roots '("java" "kt")) #'string<)
+                               (sort expected #'string<)))))
+            (should-not (my/nav--discover-files-with-rg rg roots '("cpp"))))
+        (delete-directory tmp t)))))
+
+(ert-deftest my/nav-discovery-prefers-native-ripgrep ()
+  (require 'rg-search)
+  (dolist (platform '(windows-nt darwin gnu/linux))
+    (let ((system-type platform)
+          (root temporary-file-directory))
+      (cl-letf (((symbol-function 'my/find-ripgrep) (lambda () "native-rg"))
+                ((symbol-function 'my/nav--discover-files-with-rg)
+                 (lambda (program roots extensions)
+                   (should (equal program "native-rg"))
+                   (should (equal roots (list root)))
+                   (should (equal extensions '("java")))
+                   '("Main.java")))
+                ((symbol-function 'my/nav--discover-files-elisp)
+                 (lambda (&rest _) (ert-fail "Should use native discovery")))
+                ((symbol-function 'my/nav--discover-files-with-find)
+                 (lambda (&rest _) (ert-fail "Should use native discovery"))))
+        (should (equal (my/nav-discover-files (list root) '("java")) '("Main.java")))))))
+
+(ert-deftest my/nav-discovery-falls-back-without-native-tool ()
+  (require 'rg-search)
+  (let ((my/rg-program nil)
+        (root temporary-file-directory))
+    (cl-letf (((symbol-function 'my/find-ripgrep) (lambda () (user-error "Not installed")))
+              ((symbol-function 'executable-find) (lambda (_) nil))
+              ((symbol-function 'my/nav--discover-files-elisp)
+               (lambda (roots extensions)
+                 (should (equal roots (list root)))
+                 (should (equal extensions '("java")))
+                 '("Main.java"))))
+      (should (equal (my/nav-discover-files (list root) '("java")) '("Main.java")))
+      (let ((my/rg-program "invalid-override"))
+        (should-error (my/nav-discover-files (list root) '("java")) :type 'user-error)))))
+
+(ert-deftest my/nav-discovery-selects-posix-find-only-on-unix ()
+  (require 'rg-search)
+  (dolist (platform '(windows-nt darwin gnu/linux))
+    (let ((system-type platform)
+          (my/rg-program nil)
+          (root temporary-file-directory))
+      (cl-letf (((symbol-function 'my/find-ripgrep) (lambda () (user-error "Not installed")))
+                ((symbol-function 'executable-find) (lambda (name) (and (equal name "find") "find")))
+                ((symbol-function 'my/nav--discover-files-with-find)
+                 (lambda (&rest _) '("posix.java")))
+                ((symbol-function 'my/nav--discover-files-elisp)
+                 (lambda (&rest _) '("elisp.java"))))
+        (should (equal (my/nav-discover-files (list root) '("java"))
+                       (if (eq platform 'windows-nt) '("elisp.java") '("posix.java"))))))))
+
+(ert-deftest my/nav-native-discovery-does-not-hide-process-failures ()
+  (require 'rg-search)
+  (let ((rg (ignore-errors (my/find-ripgrep)))
+        (root (make-temp-file "code-nav-missing-" t)))
+    (skip-unless rg)
+    (unwind-protect
+        (should-error (my/nav--discover-files-with-rg
+                       rg (list (expand-file-name "missing" root)) '("java")))
+      (delete-directory root t))))
+
 ;;; code-nav-index-tests.el ends here
