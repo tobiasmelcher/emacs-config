@@ -10,6 +10,7 @@ A self-contained, Eclipse-style GNU Emacs configuration designed to work identic
 - **Eclipse-inspired, terminal-safe shortcuts** — uses `Ctrl`, `Alt`, and `F`-keys so every binding works identically in terminals (`emacs -nw`) and GUI Emacs.
 - **Built-in semantic code navigation & completion (`code-nav.el` + `code-nav-java.el`)** — zero-dependency, TAGS-free semantic navigation (`F3` / `Ctrl+Click`, back/forward with `Alt+Left`/`Alt+Right`) and Eclipse-style Content Assist (`Ctrl+Space`) for Java. Indexes multi-root workspaces (e.g. `eclipse.platform` + `eclipse.platform.ui`) in milliseconds, parses Java with a pure-Elisp lexer + recursive-descent parser, resolves chained calls, generics, `var`, lambdas, and inheritance hierarchies, and automatically downloads & caches OpenJDK sources on demand. Extensible backend architecture for future JS/TS/C++ support.
 - **Command palette (`Alt+m`)** — live-filtered menu exposing all custom Git, `vdiff`, terminal, search, navigation, and editor commands; also works inside `ghostel` and its copy mode.
+- **Find in files with ripgrep** — choose a directory and file patterns for recursive, asynchronous search with navigable matches; separate current-buffer search includes unsaved edits. Automatically discovers `rg` on `PATH` or bundled with Pi / VS Code.
 - **Built-in Git + 2-way `vdiff` workflows**:
   - Repository status (`HEAD` vs. working tree)
   - Branch commit log -> commit details & changed files -> 2-way diff
@@ -253,6 +254,90 @@ This configuration includes a self-contained, TAGS-free semantic navigation and 
 - **Multi-root workspace indexing**: indexes the current Git/project root plus `my/nav-workspace-roots` (defaults to existing `~/git/eclipse.platform` and `~/git/eclipse.platform.ui` directories; add more via `Alt+m` → **Navigation: Add workspace root to code index** or in `~/.emacs.d/local.el`). Roots are canonicalized, deduplicated, and sorted so switching between projects in the same workspace reuses one cached index.
 - **Online JDK source resolution**: when navigating into standard JDK classes (`java.lang.*`, `java.util.*`, `java.nio.*`, etc.), the corresponding OpenJDK `.java` source is downloaded on demand over HTTPS, cached read-only under `~/.emacs.d/nav-cache/jdk/`, and parsed like any local file. Customize the release tag via `(setq my/nav-java-jdk-release "jdk-25-ga")` in `~/.emacs.d/local.el` (default: `"jdk-21-ga"`), or disable online fetching with `(setq my/nav-java-jdk-fetch-online nil)`.
 - **Extensible for other languages**: `code-nav.el` provides the language-agnostic framework (`my/nav-register-backend`, file discovery, AST cache, `xref` integration); language backends such as `code-nav-java.el` (and future JS/TS/C++ backends) plug into it cleanly.
+
+## Find in Files with Ripgrep
+
+Choose **Alt+m → Search: Find in files (ripgrep; choose directory)**, or run
+**`M-x my/rg-find-in-file`**. You are always prompted for:
+
+1. **Search directory** — defaults to the current project root (or current
+   directory outside a project), but you can choose any local directory.
+2. **Search pattern** — a ripgrep regular expression, using smart-case matching
+   (case-insensitive unless it contains uppercase letters).
+3. **File globs** — leave blank for all file types, or enter e.g. `*.java *.xml`.
+   To search one file, enter its relative path. Use `!*.min.js` to exclude files;
+   quote a glob containing spaces, e.g. `"dir with spaces/*.txt"`.
+
+Search runs recursively and asynchronously over **saved files**. Results stream
+into `*ripgrep*` while ripgrep is still running, grouped by file:
+
+```text
+▾ UnifiedDiffComputer.java — 23 matches
+  eclipse.platform/…/compare/internal/
+    84  public class UnifiedDiffComputer {
+   127      compare(oldLines, newLines);
+```
+
+The **filename appears first**, once per file; the directory is shown separately
+and shortened in the middle if necessary. Source line numbers and highlighted
+matching text remain visible without repeating a long path on every row. The
+header shows live match/file counts and search status; scope and visibility
+options are shown at the top of the buffer and in the header's tooltip.
+
+- **Enter / click** opens a match at its line and column; on a heading, it folds
+  or unfolds the file's matches.
+- **Tab** folds/unfolds the current file. New results keep arriving into collapsed
+  groups without reopening them.
+- **n/p** moves between visible matching lines; standard next/previous-error
+  commands open results. Multiple matches on one line share a highlighted row.
+- **w** copies the full file path; hover over a heading or result to inspect it.
+- **g** reruns with the same directory/options; **Ctrl+c Ctrl+k** cancels and
+  retains partial results; **q** closes the view.
+
+Small UI batches preserve your cursor, scroll position, and collapsed groups.
+No-match and error results stay visible with their scope, rather than only
+showing a minibuffer error. No editor-style buffer line numbers are displayed.
+The renderer lives in `rg-results.el` and consumes ripgrep's streamed JSON; actual
+paths are kept separate from display labels, so identical basenames remain distinct.
+
+With no file globs, hidden and ignored files are excluded by default. Explicit
+positive globs follow ripgrep's native rules and can override those exclusions.
+Run **`C-u M-x my/rg-find-in-file`** to also choose whether to include hidden files
+and bypass ignore rules generally. `.git` metadata remains excluded. You can configure defaults in
+`~/.emacs.d/local.el`:
+
+```elisp
+(setq my/rg-search-directory "~/git/") ; nil = project/current directory
+(setq my/rg-file-globs '("*.java" "*.xml")) ; nil = all file types
+(setq my/rg-include-hidden t)
+(setq my/rg-include-ignored nil)
+```
+
+For unsaved text, choose **Search: Find in current buffer (ripgrep)** or run
+**`M-x my/rg-find-in-buffer`**. This separate command searches the full current
+buffer (even when narrowed) and uses an xref results list. Both searches leave
+existing `Ctrl+f`, `Ctrl+p`, and `Alt+h` commands unchanged. Patterns use ripgrep,
+not Emacs, regular-expression syntax; rerun after editing to refresh matches.
+
+The standalone `rg-search.el` module exposes the reusable `my/find-ripgrep`
+resolver. It checks an explicit override, then `PATH`, extra paths, and known
+Pi / VS Code bundled locations. It resolves launcher symlinks and checks common
+npm, macOS app, Linux, and VS Code server installations without a recursive disk
+scan. No new Emacs package or automatic tool download is required.
+
+For a custom installation, set this in `~/.emacs.d/local.el`:
+
+```elisp
+(setq my/rg-program "/path/to/rg")
+;; Or add fallback paths / wildcard patterns while retaining PATH discovery:
+(setq my/rg-extra-paths '("~/tools/*/bin/rg"))
+```
+
+If no executable is found, the command explains how to install `rg` or configure
+its location. Discovery runs on demand, so newly installed tools are picked up
+without restarting Emacs. Restart Emacs once after updating this configuration
+(or load `rg-results.el`, then `rg-search.el`, directly to update the commands
+in a running Emacs).
 
 ## Opening Files and Browsing Terminal Output
 

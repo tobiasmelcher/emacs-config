@@ -1414,7 +1414,8 @@ Preserve unsaved edits in an already visited working-tree buffer."
     (add-to-list 'load-path my/config-dir)
     (load (expand-file-name "review-diffs.el" my/config-dir) nil 'nomessage)
     (require 'code-nav)
-    (require 'code-nav-java)))
+    (require 'code-nav-java)
+    (require 'rg-search)))
 
 (defvar-local my/agent-changes--repo-root nil)
 
@@ -1915,6 +1916,8 @@ Use `my/agent-copy-prompt' to paste manually into an external terminal."
     ("Files: Save all modified buffers"                            . save-some-buffers)
     ;; Search & Navigation
     ("Search: Filter all lines in current buffer"                  . my/search-lines-in-buffer)
+    ("Search: Find in files (ripgrep; choose directory)"            . my/rg-find-in-file)
+    ("Search: Find in current buffer (ripgrep)"                     . my/rg-find-in-buffer)
     ("Search: Search across project (grep)"                        . project-find-regexp)
     ("Search: Search & replace in current file"                    . query-replace)
     ("Navigation: Jump to last edit location"                      . my/goto-last-edit-location)
