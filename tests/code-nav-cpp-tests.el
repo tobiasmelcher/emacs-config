@@ -126,7 +126,7 @@
 
 (ert-deftest my/nav-cpp-mode-selection-and-framework-registration ()
   (my/nav-cpp-test--workspace
-    (dolist (extension '("c" "cpp" "h" "hpp"))
+    (dolist (extension '("c" "cpp" "h" "hpp" "hxx"))
       (let ((file (my/nav-cpp-test--write root (concat "test." extension) "")))
         (with-temp-buffer
           (setq buffer-file-name file)
@@ -140,6 +140,235 @@
       (my/nav-cpp--select-mode)
       (should (eq major-mode 'c++-mode))
       (should-not (my/nav-backend-for-mode)))))
+
+(ert-deftest my/nav-cpp-hxx-header-discovery-and-navigation ()
+  (my/nav-cpp-test--workspace
+    (let* ((header (my/nav-cpp-test--write root "vendor/args.hxx" "class HeaderType {};\n"))
+           (client (my/nav-cpp-test--write root "client.cpp" "void f() { HeaderType* value; }\n"))
+           (index (my/nav-cpp-build-index nil)))
+      (should (member header (my/nav-cpp-index-files index)))
+      (let ((locations (my/nav-cpp-test--resolve index client "HeaderType")))
+        (should (= 1 (length locations)))
+        (should (equal header (my/nav-location-file (car locations))))))))
+
+(defun my/nav-cpp-test--local (text probe declaration &optional narrow)
+  "Check navigation at PROBE in live TEXT against DECLARATION, or no target.
+When NARROW is non-nil, hide the declarations before navigating."
+  (my/nav-cpp-test--workspace
+    (with-temp-buffer
+      (setq buffer-file-name (expand-file-name "client.cpp" root))
+      (c++-mode)
+      (insert text)
+      (let ((expected (when declaration
+                        (goto-char (point-min))
+                        (search-forward declaration)
+                        (car (bounds-of-thing-at-point 'symbol)))))
+        (goto-char (point-min))
+        (search-forward probe)
+        (backward-char)
+        (when narrow (narrow-to-region (line-beginning-position) (point-max)))
+        (let ((locations (my/nav-cpp-resolve-at-point (my/nav-cpp-build-index nil))))
+          (if expected
+              (progn
+                (should (= 1 (length locations)))
+                (should (= expected (my/nav-location-pos (car locations))))
+                (should (equal buffer-file-name (my/nav-location-file (car locations)))))
+            (should-not locations)))))))
+
+(ert-deftest my/nav-cpp-local-declaration-styles ()
+  (let ((text (concat "auto f(boost::optional<::cdsddl::ddic::DdlNameRef> ddlname,\n"
+                      "       const DddrasField& field, SAP_INT count) -> void\n{\n"
+                      "  sap_std::vector<DdlDependency> v{allocator};\n"
+                      "  const auto *search = table.find(key);\n"
+                      "  Foo<Bar<int>>::Iterator &it = source;\n"
+                      "  Other local(count);\n"
+                      "  SAP_INT values[4];\n"
+                      "  use(ddlname, field, count, v, search, it, local, values);\n}\n")))
+    (dolist (case '(("use(ddlname" "DdlNameRef> ddlname")
+                    ("use(ddlname, field" "DddrasField& field")
+                    ("use(ddlname, field, count" "SAP_INT count")
+                    ("use(ddlname, field, count, v" "DdlDependency> v")
+                    ("use(ddlname, field, count, v, search" "auto *search")
+                    ("search, it" "Iterator &it")
+                    ("it, local" "Other local")
+                    ("local, values" "SAP_INT values")))
+      (my/nav-cpp-test--local text (car case) (cadr case)))))
+
+(ert-deftest my/nav-cpp-local-precedence-and-case-sensitivity ()
+  (my/nav-cpp-test--local
+   "void value() {}\nvoid f() { int value = 0; use(value); }\n"
+   "use(value" "int value")
+  (my/nav-cpp-test--local
+   "void f(int value) { int Value = 2; use(value); }\n"
+   "use(value" "int value"))
+
+(ert-deftest my/nav-cpp-local-comma-declarators ()
+  (let ((text "void f() { int first = 0, second = make(1, 2), *third = ptr; use(second, third); }\n"))
+    (my/nav-cpp-test--local text "use(second" "second")
+    (my/nav-cpp-test--local text "second, third" "*third")))
+
+(ert-deftest my/nav-cpp-call-operator-parameters-and-locals ()
+  (my/nav-cpp-test--local
+   "void Visitor::operator()(Node& node) { auto* local = &node; use(node, local); }\n"
+   "use(node" "Node& node"))
+
+(ert-deftest my/nav-cpp-local-order-and-shadowing ()
+  (let ((text (concat "void f(int value) {\n"
+                      "  use(/*outer1*/ value);\n"
+                      "  { use(/*before*/ value); int value = 2;\n"
+                      "    use(/*inner*/ value); }\n"
+                      "  { int value = 3; use(/*sibling*/ value); }\n"
+                      "  use(/*outer2*/ value);\n}\n"
+                      "void g() { use(/*other-function*/ value); }\n")))
+    (dolist (probe '("/*outer1*/ value" "/*before*/ value" "/*outer2*/ value"))
+      (my/nav-cpp-test--local text probe "int value"))
+    (my/nav-cpp-test--local text "/*inner*/ value" "value); int value")
+    (my/nav-cpp-test--local text "/*sibling*/ value" "{ int value")
+    (my/nav-cpp-test--local text "/*other-function*/ value" nil)))
+
+(ert-deftest my/nav-cpp-control-header-bindings ()
+  (let ((text (concat "void f() {\n"
+                      "  for (SAP_INT i = 0; i < 3; ++i) { use(/*loop*/ i); }\n"
+                      "  use(/*after-loop*/ i);\n"
+                      "  for (const auto& item : items) use(/*range*/ item);\n"
+                      "  use(/*after-range*/ item);\n"
+                      "  if (auto result = find()) { use(/*if*/ result); }\n"
+                      "  else { use(/*else*/ result); }\n"
+                      "  use(/*after-if*/ result);\n"
+                      "  try {} catch (const Error& error) { use(/*catch*/ error); }\n"
+                      "  use(/*after-catch*/ error);\n}\n")))
+    (dolist (case '(("/*loop*/ i" "SAP_INT i")
+                    ("/*range*/ item" "auto& item")
+                    ("/*if*/ result" "auto result")
+                    ("/*else*/ result" "auto result")
+                    ("/*catch*/ error" "Error& error")))
+      (my/nav-cpp-test--local text (car case) (cadr case)))
+    (dolist (probe '("/*after-loop*/ i" "/*after-range*/ item"
+                     "/*after-if*/ result" "/*after-catch*/ error"))
+      (my/nav-cpp-test--local text probe nil))))
+
+(ert-deftest my/nav-cpp-lambda-and-structured-bindings ()
+  (let ((text (concat "void f(int value) {\n"
+                      "  auto callback = [&](const DddrasField& value) {\n"
+                      "    auto r = compare(value); use(/*lambda*/ value, r);\n"
+                      "  };\n"
+                      "  auto& [key, mapped] = entry;\n"
+                      "  use(/*key*/ key, /*mapped*/ mapped);\n"
+                      "  use(/*outer*/ value);\n}\n")))
+    (my/nav-cpp-test--local text "/*lambda*/ value" "DddrasField& value")
+    (my/nav-cpp-test--local text "value, r" "auto r")
+    (my/nav-cpp-test--local text "/*key*/ key" "auto& [key")
+    (my/nav-cpp-test--local text "/*mapped*/ mapped" "[key, mapped")
+    (my/nav-cpp-test--local text "/*outer*/ value" "int value")))
+
+(ert-deftest my/nav-cpp-local-ignores-expressions-comments-and-members ()
+  (let ((text (concat "void f(int value) {\n"
+                      "  // int value = 2;\n"
+                      "  const char* text = \"int value = 3;\";\n"
+                      "  object.value = value; object->value = value;\n"
+                      "  other(value);\n"
+                      "  return value;\n}\n")))
+    (my/nav-cpp-test--local text "return value" "int value")
+    (my/nav-cpp-test--local text "object.value" nil)
+    (my/nav-cpp-test--local text "object->value" nil)))
+
+(ert-deftest my/nav-cpp-local-live-narrowed-buffer ()
+  (my/nav-cpp-test--local
+   "void f() {\n  auto unsaved = source;\n  use(unsaved);\n}\n"
+   "use(unsaved" "auto unsaved" t))
+
+(ert-deftest my/nav-cpp-local-member-chain-lookup-is-bounded ()
+  (let ((prefix-function (symbol-function 'my/nav-cpp--declaration-prefix))
+        (calls 0)
+        (text (concat "void f() {\n  TRACE_SCOPE(\"function\")\n"
+                      "  DbQlAssociation * assoc = nullptr;\n"
+                      "  if (assoc != nullptr &&\n"
+                      (apply #'concat (make-list 200 "      assoc->getType() != Other &&\n"))
+                      "      assoc->isValid()) { use(/*probe*/ assoc); }\n}\n")))
+    (cl-letf (((symbol-function 'my/nav-cpp--declaration-prefix)
+               (lambda (&rest args)
+                 (cl-incf calls)
+                 (apply prefix-function args))))
+      (my/nav-cpp-test--local text "/*probe*/ assoc" "DbQlAssociation * assoc"))
+    ;; Member uses are rejected without scanning their declaration prefixes.
+    (should (= calls 1))))
+
+(ert-deftest my/nav-cpp-declaration-prefix-does-not-cross-member-access ()
+  (with-temp-buffer
+    (insert (apply #'concat (make-list 10000 "// padding without template brackets\n")))
+    (insert "void f() {\n  if (assoc->getType() != Other &&\n      assoc->isValid()) {}\n}\n")
+    (c++-mode)
+    (goto-char (point-max))
+    (search-backward "assoc->isValid")
+    (let* ((pos (point))
+           (syntax-function (symbol-function 'syntax-ppss))
+           (calls 0)
+           prefix)
+      (cl-letf (((symbol-function 'syntax-ppss)
+                 (lambda (&rest args)
+                   (cl-incf calls)
+                   (apply syntax-function args))))
+        (setq prefix (my/nav-cpp--declaration-prefix pos)))
+      (should (< (length prefix) 80))
+      (should (< calls 10)))))
+
+(ert-deftest my/nav-cpp-real-cdssemantics-local-performance ()
+  (let* ((root (getenv "CODE_NAV_CPP_TEST_ROOT"))
+         (my/nav-cpp-root root)
+         (my/nav--file-cache (make-hash-table :test 'equal)))
+    (skip-unless (and root (file-directory-p root)))
+    (with-temp-buffer
+      (setq buffer-file-name (expand-file-name "cdssemantics.cpp" root))
+      (insert-file-contents buffer-file-name)
+      (c++-mode)
+      (goto-char (point-min))
+      (search-forward "DbQlAssociation * assoc")
+      (let* ((expected (car (bounds-of-thing-at-point 'symbol)))
+             ;; An empty candidate index also proves locals do not need to
+             ;; parse unrelated files containing this very common name.
+             (index (my/nav-cpp-index-create
+                     :root root :by-name (make-hash-table :test 'equal)))
+             (start (float-time)) cold warm)
+        (goto-char (point-min))
+        (forward-line 2704)
+        (search-forward "assoc")
+        (backward-char)
+        (dotimes (_ 2)
+          (let ((locations (my/nav-cpp-resolve-at-point index)))
+            (should (= 1 (length locations)))
+            (should (= expected (my/nav-location-pos (car locations)))))
+          (if cold (setq warm (- (float-time) start))
+            (setq cold (- (float-time) start)))
+          (setq start (float-time)))
+        (message "cdssemantics.cpp:2705 assoc lookup: cold %.3fs, warm %.3fs" cold warm)
+        (should (< cold 3.0))
+        (should (< warm 1.0))))))
+
+(ert-deftest my/nav-cpp-real-source-locals ()
+  (let* ((root (getenv "CODE_NAV_CPP_TEST_ROOT"))
+         (my/nav-cpp-root root)
+         (my/nav--file-cache (make-hash-table :test 'equal)))
+    (skip-unless (and root (file-directory-p root)))
+    (let ((index (my/nav-cpp-build-index nil)))
+      (dolist (case '(("cds_metadata.cpp" "if(ddlname" "DdlNameRef> ddlname")
+                      ("cds_metadata.cpp" "\n    v" "DdlDependency> v")
+                      ("cds_metadata.cpp" "if (existing" "auto existing")
+                      ("cds_metadata.cpp" "strncmpU(*a" "DddrasField& a")
+                      ("semantics/v2_extend_checks.cpp" "return result"
+                       "reference_wrapper<DbQlAssociationSelectListEntry>> result")
+                      ("semantics/v2_extend_checks.cpp" "if (assoSl" "auto& assoSl")
+                      ("semantics/view_name_in_source.cpp" "if (!vd" "auto* vd")
+                      ("semantics/view_name_in_source.cpp" "DbQlDDLStmt::getName(&o" "DbQlDDLStmt& o")))
+        ;; Probe the variable, not the member name following it.
+        (let* ((file (expand-file-name (car case) root))
+               (locations (my/nav-cpp-test--resolve index file (cadr case))))
+          (should (= 1 (length locations)))
+          (should (equal file (my/nav-location-file (car locations))))
+          (with-temp-buffer
+            (insert-file-contents file)
+            (search-forward (nth 2 case))
+            (should (= (car (bounds-of-thing-at-point 'symbol))
+                       (my/nav-location-pos (car locations))))))))))
 
 (ert-deftest my/nav-cpp-real-source-index-and-navigation ()
   (let* ((root (getenv "CODE_NAV_CPP_TEST_ROOT"))

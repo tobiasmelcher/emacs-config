@@ -32,7 +32,7 @@ Set before loading the shared config or this module.  Nil disables activation."
 (defun my/nav-cpp--select-mode ()
   "Select a navigation mode only for supported files in the configured root."
   (when (and (my/nav-cpp--in-root-p buffer-file-name my/nav-cpp-root)
-             (member (file-name-extension buffer-file-name) '("c" "cpp" "h" "hpp")))
+             (member (file-name-extension buffer-file-name) '("c" "cpp" "h" "hpp" "hxx")))
     (if (equal (file-name-extension buffer-file-name) "c")
         (unless (eq major-mode 'my/nav-c-mode) (my/nav-c-mode))
       (unless (eq major-mode 'my/nav-c++-mode) (my/nav-c++-mode)))))
@@ -42,18 +42,20 @@ Set before loading the shared config or this module.  Nil disables activation."
   (not (nth 8 (save-excursion (syntax-ppss pos)))))
 
 (defun my/nav-cpp--scan (file buffer)
-  "Return (NAME KIND LOCATION) entries from the current buffer.
+  "Return (NAME KIND LOCATION SCOPE) entries from the current buffer.
+Function SCOPE is (PARAMETER-OPEN PARAMETER-END BODY-OPEN BODY-END).
 FILE or BUFFER identifies the original source, not the temporary scan buffer."
   (let ((case-fold-search nil) entries types)
     (cl-labels
-        ((record (name kind pos)
+        ((record (name kind pos &optional scope)
            (push (list name kind
                        (my/nav-location-create
                         :file file :buffer buffer :pos pos
                         :line (line-number-at-pos pos)
                         :summary (format "%s %s — %s" kind name
                                          (or (and file (file-name-nondirectory file))
-                                             (buffer-name buffer)))))
+                                             (buffer-name buffer))))
+                       scope)
                  entries)))
       ;; Types, including final classes and enums with an underlying type.
       (goto-char (point-min))
@@ -112,15 +114,26 @@ FILE or BUFFER identifies the original source, not the temporary scan buffer."
             (let ((close (condition-case nil (scan-sexps open 1) (scan-error nil))))
               (when close
                 (goto-char close)
-                (when (re-search-forward "[;{]" nil t)
+                ;; operator() has an empty name-parenthesis pair before the
+                ;; actual parameter list.  Retain the latter for local scope.
+                (when (and (equal bare "operator") (= close (+ open 2))
+                           (progn (forward-comment (point-max))
+                                  (eq (char-after) ?\()))
+                  (setq open (point)
+                        close (condition-case nil (scan-sexps open 1)
+                                (scan-error nil)))
+                  (when close (goto-char close)))
+                (when (and close (re-search-forward "[;{]" nil t))
                   (let ((delimiter (char-before)))
-                    (record name (if (= delimiter ?{) "function" "declaration") pos)
-                    ;; Never index calls or local constructions inside a body.
-                    (when (= delimiter ?{)
-                      (when-let* ((end (condition-case nil
-                                          (scan-sexps (1- (point)) 1)
-                                        (scan-error nil))))
-                        (goto-char end)))))))))))
+                    (let* ((body (and (= delimiter ?{) (1- (point))))
+                           (end (and body (condition-case nil
+                                              (scan-sexps body 1)
+                                            (scan-error nil)))))
+                      (record name (if body "function" "declaration") pos
+                              (and end (list open close body end)))
+                      ;; Locals are resolved only in their own live function,
+                      ;; never exposed as project-wide name candidates.
+                      (when end (goto-char end)))))))))))
     (nreverse entries)))
 
 (defun my/nav-cpp-parse-file (source)
@@ -141,7 +154,7 @@ FILE or BUFFER identifies the original source, not the temporary scan buffer."
 Like Java's name-to-file index, this narrows on-demand parsing to candidates.
 C++ types need not share their filename, so index all identifier spellings."
   (when (and (my/nav-cpp--in-root-p file (my/nav-cpp-index-root index))
-             (member (file-name-extension file) '("c" "cpp" "h" "hpp")))
+             (member (file-name-extension file) '("c" "cpp" "h" "hpp" "hxx")))
     (dolist (name (gethash file (my/nav-cpp-index-by-file index)))
       (let ((remaining (delete file (gethash name (my/nav-cpp-index-by-name index)))))
         (if remaining (puthash name remaining (my/nav-cpp-index-by-name index))
@@ -166,7 +179,7 @@ Do not scan the enclosing project or the Java workspace roots."
                  :root root :by-name (make-hash-table :test 'equal)
                  :by-file (make-hash-table :test 'equal))))
     (unless root (user-error "C/C++ source directory is unavailable: %s" my/nav-cpp-root))
-    (dolist (file (my/nav-discover-files (list root) '("c" "cpp" "h" "hpp")))
+    (dolist (file (my/nav-discover-files (list root) '("c" "cpp" "h" "hpp" "hxx")))
       (my/nav-cpp-update-index-file index file))
     (setf (my/nav-cpp-index-files index) (sort (my/nav-cpp-index-files index) #'string<))
     index))
@@ -179,10 +192,199 @@ Do not scan the enclosing project or the Java workspace roots."
          (1- (car bounds)) (car bounds))
      (cdr bounds))))
 
-(defun my/nav-cpp-resolve-at-point (index)
+(defun my/nav-cpp--declaration-prefix (pos &optional initializer)
+  "Return the lexical declaration prefix preceding POS.
+Skip balanced initializers and template arguments when finding a boundary.
+A declaration may start after a newline (including semicolon-free macros).
+Never let a comparison or member-access operator start an unbounded scan.
+INITIALIZER permits expressions when locating a previous comma declarator."
+  (save-excursion
+    (goto-char pos)
+    (let ((end pos) (angles 0) done)
+      (while (and (> (point) (point-min)) (not done))
+        (let* ((char (char-before))
+               ;; Ordinary type characters do not need a syntax query.  Calling
+               ;; syntax-ppss at every backward character repeatedly reparses
+               ;; large stretches of a live CC Mode buffer.
+               (state (and (memq char '(?/ ?\" ?\'))
+                           (save-excursion (syntax-ppss (1- (point)))))))
+          (cond
+           ((nth 8 state) (goto-char (nth 8 state)))
+           ((memq char '(?\; ?{ ?})) (setq done t))
+           ((and (eq char ?>) (> (point) (1+ (point-min)))
+                 (eq (char-before (1- (point))) ?-))
+            (if initializer (backward-char 2)
+              (backward-char) (setq done t)))
+           ((eq char ?>) (cl-incf angles) (backward-char))
+           ((and (eq char ?<) (> angles 0)) (cl-decf angles) (backward-char))
+           ((> angles 0) (backward-char))
+           ((and (eq char ?\n)
+                 (string-match-p "[A-Za-z_]"
+                                 (buffer-substring-no-properties (point) end)))
+            (setq done t))
+           ((memq char '(?\( ?,)) (setq done t))
+           ((and (not initializer) (memq char '(?= ?. ?+ ?! ?| ?^ ?% ??)))
+            (backward-char) (setq done t))
+           ((memq char '(?\) ?\]))
+            (condition-case nil (backward-sexp) (scan-error (setq done t))))
+           (t (backward-char)))))
+      (buffer-substring-no-properties (point) end))))
+
+(defun my/nav-cpp--previous-declarator-p (pos prefix)
+  "Check whether POS with PREFIX continues a comma-separated declaration."
+  (let ((start (- pos (length prefix))))
+    (when (and (> start (point-min)) (eq (char-before start) ?,)
+               (string-match-p "\\`[ \t\n*&]*\\'" prefix))
+      (let* ((previous (my/nav-cpp--declaration-prefix (1- start) t))
+             (head (substring previous 0 (string-match "[[=({]" previous))))
+        (when (string-match "\\([A-Za-z_][A-Za-z_0-9]*\\)[ \t\n]*\\'" head)
+          (my/nav-cpp--declaration-p
+           (+ (- (1- start) (length previous)) (match-beginning 1))))))))
+
+(defun my/nav-cpp--declaration-p (pos)
+  "Whether POS follows a simple C++ type, rather than an expression.
+This is lexical, not type inference; templates and SAP typedefs are allowed."
+  (let* ((bracket (nth 1 (save-excursion (syntax-ppss pos))))
+         (binding-list (and bracket (eq (char-after bracket) ?\[)
+                            (condition-case nil (scan-sexps bracket 1)
+                              (scan-error nil))))
+         (structured (and binding-list
+                          (string-match-p
+                           "\\`[A-Za-z_0-9, \t\n]+\\'"
+                           (buffer-substring-no-properties (1+ bracket) (1- binding-list)))
+                          (string-match-p
+                           "\\`[ \t\n]*auto[ \t\n]*[&]*[ \t\n]*\\'"
+                           (my/nav-cpp--declaration-prefix bracket))))
+         (prefix (my/nav-cpp--declaration-prefix pos))
+         (plain (string-trim
+                 (replace-regexp-in-string
+                  "/\\*\\(?:.\\|\n\\)*?\\*/\\|//[^\n]*" " "
+                  (replace-regexp-in-string "<[^;{}]*>" "" prefix)))))
+    (or structured
+        (my/nav-cpp--previous-declarator-p pos prefix)
+        (and (string-match-p "[A-Za-z_]" plain)
+             (not (string-match-p "::[ \t\n]*\\'" plain))
+             (string-match-p
+              "\\`[A-Za-z_:][A-Za-z_0-9: \t\n*&]*\\'" plain)
+             (not (string-match-p
+                   "\\_<\\(?:return\\|co_return\\|throw\\|delete\\|new\\|case\\|goto\\|else\\|using\\|typedef\\)\\_>"
+                   plain))))))
+
+(defun my/nav-cpp--statement-end (start)
+  "Return the end of a statement or block at START, including else arms."
+  (save-excursion
+    (goto-char start)
+    (forward-comment (point-max))
+    (condition-case nil
+        (cond
+         ((eq (char-after) ?{) (scan-sexps (point) 1))
+         ((looking-at "\\(if\\|for\\|while\\|switch\\)\\_>")
+          (let ((keyword (match-string-no-properties 1)))
+            (goto-char (match-end 0))
+            (forward-comment (point-max))
+            (when (eq (char-after) ?\()
+              (forward-sexp)
+              (let ((end (my/nav-cpp--statement-end (point))))
+                (when (and end (equal keyword "if"))
+                  (goto-char end)
+                  (forward-comment (point-max))
+                  (when (looking-at "else\\_>")
+                    (setq end (my/nav-cpp--statement-end (match-end 0)))))
+                end))))
+         (t
+          (while (and (< (point) (point-max)) (not (eq (char-after) ?\;)))
+            (if (memq (char-after) '(?\( ?\[ ?{ ?\"))
+                (forward-sexp)
+              (forward-char))
+            (forward-comment (point-max)))
+          (and (eq (char-after) ?\;) (1+ (point)))))
+      (scan-error nil))))
+
+(defun my/nav-cpp--binding-end (pos scope)
+  "Return the end of the local binding at POS in function SCOPE.
+Control-header and lambda parameters belong to their following statement;
+ordinary locals belong to the innermost brace block."
+  (let* ((opens (reverse (nth 9 (save-excursion (syntax-ppss pos)))))
+         (paren (cl-find-if (lambda (open) (eq (char-after open) ?\()) opens))
+         (brace (cl-find-if (lambda (open) (eq (char-after open) ?{)) opens)))
+    (cond
+     ((and paren (= paren (nth 0 scope))) (nth 3 scope))
+     ((and paren (> paren (nth 2 scope)))
+      (save-excursion
+        (goto-char paren)
+        (skip-chars-backward " \t\n")
+        (let* ((header-end (point))
+               (keyword (progn (skip-syntax-backward "w_")
+                               (buffer-substring-no-properties (point) header-end)))
+               (close (condition-case nil (scan-sexps paren 1) (scan-error nil))))
+          (when close
+            (cond
+             ((member keyword '("for" "if" "switch" "while" "catch"))
+              (let ((end (my/nav-cpp--statement-end close)))
+                (when (and end (equal keyword "if"))
+                  (goto-char end)
+                  (forward-comment (point-max))
+                  (when (looking-at "else\\_>")
+                    (setq end (my/nav-cpp--statement-end (match-end 0)))))
+                end))
+             ;; A lambda's capture list precedes its parameter parentheses.
+             ((eq (char-before header-end) ?\])
+              (goto-char close)
+              (forward-comment (point-max))
+              (when (looking-at "mutable\\_>")
+                (goto-char (match-end 0)) (forward-comment (point-max)))
+              (when (eq (char-after) ?{) (scan-sexps (point) 1))))))))
+     (brace (condition-case nil (scan-sexps brace 1) (scan-error nil))))))
+
+(defun my/nav-cpp--resolve-local (name entries)
+  "Resolve NAME in the live enclosing function described by ENTRIES.
+Honor declaration order and block scope; the nearest visible binding wins.
+Do not intercept explicit member accesses or qualified names."
+  (save-restriction
+    (widen)
+    (let* ((case-fold-search nil)
+           (use (car (bounds-of-thing-at-point 'symbol)))
+           (scope (cl-loop for entry in entries for scope = (nth 3 entry)
+                           when (and scope (< (nth 0 scope) use)
+                                     (< use (nth 3 scope))) return scope))
+           found)
+      (when (and scope
+                 (not (save-excursion
+                        (goto-char use) (skip-chars-backward " \t\n")
+                        (or (eq (char-before) ?.)
+                            (and (> (point) (1+ (point-min)))
+                                 (member (buffer-substring-no-properties
+                                          (- (point) 2) (point)) '("->" "::")))))))
+        (save-excursion
+          (goto-char use)
+          (while (and (not found)
+                      (re-search-backward (concat "\\_<" (regexp-quote name) "\\_>")
+                                          (1+ (nth 0 scope)) t))
+            (let ((pos (match-beginning 0))
+                  (name-end (match-end 0)))
+              (when (and (or (< pos (nth 1 scope)) (> pos (nth 2 scope)))
+                         ;; A declaration cannot be followed by . or ->, nor
+                         ;; by a comparison.  Reject uses before syntax work.
+                         (save-excursion
+                           (goto-char name-end)
+                           (skip-chars-forward " \t\n")
+                           (memq (char-after) '(?= ?, ?\; ?\( ?\) ?{ ?\[ ?\] ?:)))
+                         (my/nav-cpp--code-p pos)
+                         (my/nav-cpp--declaration-p pos))
+                (let ((end (my/nav-cpp--binding-end pos scope)))
+                  (when (and end (< use end)) (setq found pos)))))))
+        (when found
+          (list (my/nav-location-create
+                 :file buffer-file-name :buffer (current-buffer) :pos found
+                 :line (line-number-at-pos found)
+                 :column (save-excursion (goto-char found) (current-column))
+                 :summary (format "local %s — %s" name (buffer-name)))))))))
+
+(cl-defun my/nav-cpp-resolve-at-point (index)
   "Return lexical targets for the identifier at point in INDEX.
-Explicit Class::member qualifiers narrow matches when available.  Otherwise
-all same-named candidates are offered, with implementations before declarations."
+Visible locals and parameters take precedence over project-wide candidates.
+Explicit Class::member qualifiers narrow global matches when available.
+Otherwise all same-named globals are offered, with bodies before declarations."
   (when-let* ((name (my/nav-cpp--identifier)))
     (let* ((qualified (save-excursion
                         (when-let* ((bounds (bounds-of-thing-at-point 'symbol)))
@@ -191,6 +393,8 @@ all same-named candidates are offered, with implementations before declarations.
                           (buffer-substring-no-properties (point) (cdr bounds)))))
            (current (my/nav-get-parsed-buffer my/nav-cpp--backend))
            (entries (copy-sequence current)) matches)
+      (when-let* ((local (my/nav-cpp--resolve-local name current)))
+        (cl-return-from my/nav-cpp-resolve-at-point local))
       ;; Include unsaved target buffers even if their new names are not yet in
       ;; the disk index.  The shared parsed-file cache uses modification ticks.
       (let ((files (copy-sequence
@@ -225,7 +429,7 @@ all same-named candidates are offered, with implementations before declarations.
       (my/nav-register-backend
        (my/nav-backend-create
         :name 'cpp :modes '(my/nav-c-mode my/nav-c++-mode)
-        :extensions '("c" "cpp" "h" "hpp")
+        :extensions '("c" "cpp" "h" "hpp" "hxx")
         :index-builder #'my/nav-cpp-build-index
         :index-update-file #'my/nav-cpp-update-index-file
         :parse-file #'my/nav-cpp-parse-file
