@@ -58,8 +58,8 @@
 ;;;   Ctrl+l            Go to line number
 ;;;   Ctrl+q            Jump to last edit location (across buffers, like Eclipse
 ;;;                     Last Edit Location; repeat to step through older edits)
-;;;   F3                Open URL or file at point; in Java (and other `code-nav'
-;;;                     languages), jump to semantic definition (also Ctrl+Click)
+;;;   F3                Open URL or file at point; in Java and configured C/C++,
+;;;                     jump to definition (also Ctrl+Click)
 ;;;   Alt+Left          Navigate back
 ;;;   Alt+Right         Navigate forward
 ;;;
@@ -534,7 +534,7 @@ Use the theme's own diff colors, not hard-coded vdiff faces."
 
 (defun my/open-file-or-definition ()
   "Open the HTTP(S) URL or existing file at point, or go to definition.
-In buffers supported by `code-nav' (such as Java), resolves semantic definitions
+In buffers supported by `code-nav' (Java and configured C/C++), resolves definitions
 directly via `my/nav-goto-definition' unless point is on an HTTP(S) URL."
   (interactive)
   (cond
@@ -1415,7 +1415,10 @@ Preserve unsaved edits in an already visited working-tree buffer."
     (load (expand-file-name "review-diffs.el" my/config-dir) nil 'nomessage)
     (require 'code-nav)
     (require 'code-nav-java)
-    (require 'rg-search)))
+    (require 'code-nav-cpp)
+    (require 'rg-search)
+    (require 'occurrence-mark)
+    (my/global-occurrence-mark-mode 1)))
 
 (defvar-local my/agent-changes--repo-root nil)
 

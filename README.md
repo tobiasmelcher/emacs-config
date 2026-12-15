@@ -9,6 +9,7 @@ A self-contained, Eclipse-style GNU Emacs configuration designed to work identic
 
 - **Eclipse-inspired, terminal-safe shortcuts** — uses `Ctrl`, `Alt`, and `F`-keys so every binding works identically in terminals (`emacs -nw`) and GUI Emacs.
 - **Built-in semantic code navigation & completion (`code-nav.el` + `code-nav-java.el`)** — zero-dependency, TAGS-free semantic navigation (`F3` / `Ctrl+Click`, back/forward with `Alt+Left`/`Alt+Right`) and Eclipse-style Content Assist (`Ctrl+Space`) for Java. Indexes multi-root workspaces (e.g. `eclipse.platform` + `eclipse.platform.ui`) in milliseconds, parses Java with a pure-Elisp lexer + recursive-descent parser, resolves chained calls, generics, `var`, lambdas, and inheritance hierarchies, and automatically downloads & caches OpenJDK sources on demand. Extensible backend architecture for future JS/TS/C++ support.
+- **Initial C/C++ navigation (`code-nav-cpp.el`)** — uses the same `code-nav` backend, cached source summaries, incremental save updates, and F3 / Ctrl+Click / xref history as Java. Restricted to `.c`, `.cpp`, `.h`, and `.hpp` under the configured source root, including subfolders; other C/C++ buffers are unchanged. A lightweight name-to-file index limits parsing to candidate files. Supports class/struct/enum definitions, simple enum values, `using`/`typedef` aliases, macros, functions/methods, constructors/destructors, inline bodies, and trailing return types. Qualified `Class::method` names narrow matches; ambiguous names show the existing xref chooser. Live unsaved target buffers are included. Deliberately not a full C++ parser: no receiver-type inference, overload selection, macro expansion, conditional-compilation evaluation, general operator syntax, or local-variable/field resolution. No external tags or language server required.
 - **Command palette (`Alt+m`)** — live-filtered menu exposing all custom Git, `vdiff`, terminal, search, navigation, and editor commands; also works inside `ghostel` and its copy mode.
 - **Find in files with ripgrep** — choose a directory and file patterns for recursive, asynchronous search with navigable matches; separate current-buffer search includes unsaved edits. Automatically discovers `rg` on `PATH` or bundled with Pi / VS Code.
 - **Built-in Git + 2-way `vdiff` workflows**:
@@ -18,6 +19,7 @@ A self-contained, Eclipse-style GNU Emacs configuration designed to work identic
 - **Automatic package installation** — missing MELPA packages (`vdiff`, `ghostel`, and their dependencies) are installed automatically on first startup (with graceful offline fallback).
 - **AI Agent integration (`Alt+a` & Emacs server)** — `Alt+a` asks for a prompt, attaches your selected region (or current line + file/line range), and sends it directly to a live `ghostel` TUI (queued via bracketed paste and automatically submitted). The clipboard command supports manual pasting into external agents; there are no agy/codex CLI continuation targets. Interactive sessions also start the Emacs server (`server-start`) so agents and CLI tools can inspect or control the running Emacs instance via `emacsclient --eval`.
 - **Embedded terminal (`ghostel` / `libghostty`)** — configured for TUI apps like `agy`, `pi`, `codex`, and `claude`: bare `ESC` forwarded straight to the terminal (even in `emacs -nw`), smart `Ctrl+v`/`Cmd+v` paste (text via bracketed paste or native image paste on macOS/Wayland), drag-and-drop file path insertion, native light-theme OSC 10/11 color reporting, `F7` copy mode, `F3` URL/file-at-point, plus `Ctrl+e` buffer switching, `Ctrl+w` buffer closing, `F5`/`F6` tab switching, and `F2` explorer toggle working directly inside the terminal.
+- **Automatic occurrence marking** — pause the cursor over a word or identifier to highlight its exact, case-sensitive occurrences, including in comments and strings. Uses the mode's syntax rules (so `foo` does not match `foo_bar` in programming modes). A single 60 ms idle timer updates only visible text, caches unchanged results, and refreshes as you scroll through the document; no package, language server, or full-document scan is needed. Moving onto whitespace or punctuation clears the marks. Toggle with `M-x my/occurrence-mark-mode` for one buffer or `M-x my/global-occurrence-mark-mode` globally; enabled by default in source and text buffers, not terminals or menus.
 - **Performance tuned** — adaptive GC (`128 MB` during startup & minibuffer filtering, `32 MB` steady state), `1 MB` subprocess I/O buffer (`read-process-output-max`), Git-only VC probing, and `global-so-long-mode`.
 - **GUI theme & macOS tweaks**:
   - Uses built-in `modus-operandi` with a subdued warm cream background (`#f3ede3`) and the theme's own diff colors in both graphical Emacs and terminal Emacs (`emacs -nw`) across macOS and Linux/ChromeOS.
@@ -119,6 +121,29 @@ To adjust macOS trackpad sensitivity, add `(setq my/macos-trackpad-scroll-factor
 On both **macOS** and **Linux / ChromeOS (Debian/Ubuntu)**, `ghostel` requires no extra build tools — it automatically downloads the matching prebuilt native module (`.dylib` on macOS, `.so` on Linux/ChromeOS) on first launch.
 
 ---
+
+## C/C++ Navigation
+
+Open a C/C++ source or header beneath your configured source root and press
+**F3** or **Ctrl+Click** over a type, function, alias, macro, or enum value.
+**Alt+Left / Alt+Right** use the same navigation history as Java. A chooser appears
+when lexical matching cannot select one definition; implementations precede
+method declarations in the list. Headers in this folder use a C++-derived mode.
+
+Enable navigation by setting a source root **before** loading the shared config
+(for example, in your machine-local init loader):
+
+```elisp
+(setq my/nav-cpp-root "/path/to/cpp/sources/")
+```
+
+The default is nil (disabled), so unrelated projects are not indexed.
+
+The first navigation builds a small candidate-name index. File summaries are
+parsed on demand and cached; saves update the index. After external edits introduce
+new names, or files are added/renamed, use `M-x my/nav-rebuild-index` from a supported buffer. Changing the root
+also requires restarting/reloading the module and rebuilding the index.
+This first version does not navigate outside the configured root or provide C++ completion.
 
 ## Light Theme & Diff Colors
 
